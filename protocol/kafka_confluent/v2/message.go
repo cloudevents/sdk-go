@@ -149,9 +149,15 @@ func (m *Message) GetAttribute(k spec.Kind) (spec.Attribute, interface{}) {
 	if attr == nil {
 		return nil, nil
 	}
-	return attr, m.properties[attr.PrefixedName()]
+	if p, ok := m.properties[attr.PrefixedName()]; ok {
+		return attr, string(p)
+	}
+	return attr, nil
 }
 
 func (m *Message) GetExtension(name string) interface{} {
-	return m.properties[prefix+name]
+	if p, ok := m.properties[prefix+name]; ok {
+		return string(p)
+	}
+	return nil
 }
