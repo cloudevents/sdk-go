@@ -102,6 +102,7 @@ func (b *kafkaMessageWriter) SetAttribute(attribute spec.Attribute, value interf
 func (b *kafkaMessageWriter) SetExtension(name string, value interface{}) error {
 	if value == nil {
 		b.removeProperty(prefix + name)
+		return nil
 	}
 	return b.addProperty(prefix+name, value)
 }
