@@ -122,6 +122,14 @@ func (m *Message) ReadBinary(ctx context.Context, encoder binding.BinaryWriter) 
 func (m *Message) GetAttribute(k spec.Kind) (spec.Attribute, interface{}) {
 	attr := m.version.AttributeFromKind(k)
 	if attr != nil {
+		if k == spec.DataContentType {
+			// AMQP carries datacontenttype in the content-type message property,
+			// which is where ReadBinary reads it and SetAttribute writes it.
+			if m.AMQP.Properties != nil && m.AMQP.Properties.ContentType != nil {
+				return attr, *m.AMQP.Properties.ContentType
+			}
+			return attr, nil
+		}
 		return attr, m.AMQP.ApplicationProperties[attr.PrefixedName()]
 	}
 	return nil, nil
