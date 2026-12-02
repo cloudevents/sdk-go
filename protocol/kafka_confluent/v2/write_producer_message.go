@@ -60,14 +60,24 @@ func WriteProducerMessage(ctx context.Context, in binding.Message, kafkaMsg *kaf
 		if err := writer.structuredFormat.Unmarshal(kafkaMsg.Value, &evt); err != nil {
 			return err
 		}
-		if key, ok := evt.Extensions()[partitionKey].(string); ok {
+		value := evt.Extensions()[partitionKey]
+		if value == nil {
+			return nil
+		}
+		key, err := types.Format(value)
+		if err != nil {
+			return err
+		}
+		if key != "" {
 			kafkaMsg.Key = []byte(key)
 		}
 	} else {
 		for i := len(kafkaMsg.Headers) - 1; i >= 0; i-- {
 			header := kafkaMsg.Headers[i]
 			if header.Key == prefix+partitionKey {
-				kafkaMsg.Key = bytes.Clone(header.Value)
+				if len(header.Value) != 0 {
+					kafkaMsg.Key = bytes.Clone(header.Value)
+				}
 				break
 			}
 		}

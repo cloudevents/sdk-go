@@ -17,6 +17,7 @@ import (
 	. "github.com/cloudevents/sdk-go/v2/binding/test"
 	"github.com/cloudevents/sdk-go/v2/event"
 	. "github.com/cloudevents/sdk-go/v2/test"
+	"github.com/cloudevents/sdk-go/v2/types"
 )
 
 func TestWriteProducerMessage(t *testing.T) {
@@ -86,13 +87,17 @@ func TestWriteProducerMessagePartitionKey(t *testing.T) {
 		for _, tc := range []struct {
 			name        string
 			enable      bool
-			eventKey    string
+			eventKey    any
 			explicitKey []byte
 			wantKey     []byte
 		}{
 			{name: "binary and structured mapping", enable: true, eventKey: "customer-42", wantKey: []byte("customer-42")},
 			{name: "mapping disabled", eventKey: "customer-42"},
 			{name: "no extension", enable: true},
+			{name: "empty extension", enable: true, eventKey: ""},
+			{name: "integer extension", enable: true, eventKey: int32(42), wantKey: []byte("42")},
+			{name: "zero integer extension", enable: true, eventKey: int32(0), wantKey: []byte("0")},
+			{name: "false extension", enable: true, eventKey: false, wantKey: []byte("false")},
 			{name: "explicit key takes precedence", enable: true, eventKey: "customer-42", explicitKey: []byte("override"), wantKey: []byte("override")},
 		} {
 			t.Run(encoding.String()+"/"+tc.name, func(t *testing.T) {
@@ -101,7 +106,7 @@ func TestWriteProducerMessagePartitionKey(t *testing.T) {
 					ctx = WithPartitionKeyMapping(ctx)
 				}
 				ev := MinEvent()
-				if tc.eventKey != "" {
+				if tc.eventKey != nil {
 					ev.SetExtension(partitionKey, tc.eventKey)
 				}
 				msg := MustCreateMockBinaryMessage(ev)
@@ -120,7 +125,17 @@ func TestWriteProducerMessagePartitionKey(t *testing.T) {
 				require.Equal(t, encoding, encoded.ReadEncoding())
 				got, err := binding.ToEvent(ctx, encoded)
 				require.NoError(t, err)
-				require.Equal(t, ev.Extensions()[partitionKey], got.Extensions()[partitionKey])
+				wantExtension := ev.Extensions()[partitionKey]
+				gotExtension := got.Extensions()[partitionKey]
+				if wantExtension == nil {
+					require.Nil(t, gotExtension)
+				} else {
+					wantWireValue, err := types.Format(wantExtension)
+					require.NoError(t, err)
+					gotWireValue, err := types.Format(gotExtension)
+					require.NoError(t, err)
+					require.Equal(t, wantWireValue, gotWireValue)
+				}
 			})
 		}
 	}
