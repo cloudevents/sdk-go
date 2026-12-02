@@ -64,7 +64,7 @@ func TestWriteProducerMessage(t *testing.T) {
 				require.Equal(t, tt.expectedEncoding, messageOut.ReadEncoding())
 
 				if tt.expectedEncoding == binding.EncodingBinary {
-					err = messageOut.ReadBinary(ctx, (*kafkaMessageWriter)(kafkaMessage))
+					err = messageOut.ReadBinary(ctx, &kafkaMessageWriter{Message: kafkaMessage})
 				}
 				require.NoError(t, err)
 
@@ -79,4 +79,49 @@ func TestWriteProducerMessage(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestWriteProducerMessagePartitionKey(t *testing.T) {
+	for _, encoding := range []binding.Encoding{binding.EncodingBinary, binding.EncodingStructured} {
+		for _, tc := range []struct {
+			name        string
+			enable      bool
+			eventKey    string
+			explicitKey []byte
+			wantKey     []byte
+		}{
+			{name: "binary and structured mapping", enable: true, eventKey: "customer-42", wantKey: []byte("customer-42")},
+			{name: "mapping disabled", eventKey: "customer-42"},
+			{name: "no extension", enable: true},
+			{name: "explicit key takes precedence", enable: true, eventKey: "customer-42", explicitKey: []byte("override"), wantKey: []byte("override")},
+		} {
+			t.Run(encoding.String()+"/"+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				if tc.enable {
+					ctx = WithPartitionKeyMapping(ctx)
+				}
+				ev := MinEvent()
+				if tc.eventKey != "" {
+					ev.SetExtension(partitionKey, tc.eventKey)
+				}
+				msg := MustCreateMockBinaryMessage(ev)
+				if encoding == binding.EncodingStructured {
+					msg = MustCreateMockStructuredMessage(t, ev)
+				}
+				topic := "test-topic"
+				output := &kafka.Message{
+					TopicPartition: kafka.TopicPartition{Topic: &topic},
+					Key:            tc.explicitKey,
+				}
+				require.NoError(t, WriteProducerMessage(ctx, msg, output))
+				require.Equal(t, tc.wantKey, output.Key)
+
+				encoded := NewMessage(output)
+				require.Equal(t, encoding, encoded.ReadEncoding())
+				got, err := binding.ToEvent(ctx, encoded)
+				require.NoError(t, err)
+				require.Equal(t, ev.Extensions()[partitionKey], got.Extensions()[partitionKey])
+			})
+		}
+	}
 }

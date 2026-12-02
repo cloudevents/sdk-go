@@ -13,12 +13,18 @@ import (
 	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/binding/format"
 	"github.com/cloudevents/sdk-go/v2/binding/spec"
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/types"
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
+const partitionKey = "partitionkey"
+
 // extends the kafka.Message to support the interfaces for the converting it to binding.Message
-type kafkaMessageWriter kafka.Message
+type kafkaMessageWriter struct {
+	*kafka.Message
+	structuredFormat format.Format
+}
 
 var (
 	_ binding.StructuredWriter = (*kafkaMessageWriter)(nil)
@@ -27,23 +33,50 @@ var (
 
 // WriteProducerMessage fills the provided pubMessage with the message m.
 // Using context you can tweak the encoding processing (more details on binding.Write documentation).
+// WithPartitionKeyMapping enables using the event's partitionkey extension when kafkaMsg.Key is nil.
 func WriteProducerMessage(ctx context.Context, in binding.Message, kafkaMsg *kafka.Message,
 	transformers ...binding.Transformer,
 ) error {
-	structuredWriter := (*kafkaMessageWriter)(kafkaMsg)
-	binaryWriter := (*kafkaMessageWriter)(kafkaMsg)
+	writer := &kafkaMessageWriter{Message: kafkaMsg}
 
-	_, err := binding.Write(
+	encoding, err := binding.Write(
 		ctx,
 		in,
-		structuredWriter,
-		binaryWriter,
+		writer,
+		writer,
 		transformers...,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if kafkaMsg.Key != nil || ctx.Value(partitionKeyMappingKey{}) != true {
+		return nil
+	}
+
+	// Read the encoded extension so the key reflects any applied transformers
+	// without changing the selected encoding.
+	if encoding == binding.EncodingStructured {
+		var evt event.Event
+		if err := writer.structuredFormat.Unmarshal(kafkaMsg.Value, &evt); err != nil {
+			return err
+		}
+		if key, ok := evt.Extensions()[partitionKey].(string); ok {
+			kafkaMsg.Key = []byte(key)
+		}
+	} else {
+		for i := len(kafkaMsg.Headers) - 1; i >= 0; i-- {
+			header := kafkaMsg.Headers[i]
+			if header.Key == prefix+partitionKey {
+				kafkaMsg.Key = bytes.Clone(header.Value)
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func (b *kafkaMessageWriter) SetStructuredEvent(ctx context.Context, f format.Format, event io.Reader) error {
+	b.structuredFormat = f
 	b.Headers = []kafka.Header{{
 		Key:   contentTypeKey,
 		Value: []byte(f.MediaType()),
