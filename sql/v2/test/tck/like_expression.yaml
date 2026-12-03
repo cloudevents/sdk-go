@@ -34,6 +34,21 @@ tests:
   - name: Percentage operator (8)
     expression: "'ab.cde' LIKE '.%.%.'"
     result: false
+  - name: Percentage operator matches a value starting with a percentage character (1)
+    expression: "'%abc' LIKE '%'"
+    result: true
+  - name: Percentage operator matches a value starting with a percentage character (2)
+    expression: "'%abc' LIKE '%c'"
+    result: true
+  - name: Percentage operator matches a value containing a percentage character (1)
+    expression: "'a%b%c' LIKE 'a%c'"
+    result: true
+  - name: Percentage operator matches a value containing a percentage character (2)
+    expression: "'/files/%20report/v1' LIKE '/files/%/v1'"
+    result: true
+  - name: Percentage operator matches a value containing a percentage character (3)
+    expression: "'a%bd' LIKE 'a%c'"
+    result: false
 
   - name: Underscore operator (1)
     expression: "'abc' LIKE 'a_b_c'"
