@@ -59,8 +59,10 @@ func matchString(text, pattern string) bool {
 			// handle escaped characters -> pattern needs to increment two places here
 			patternIdx += 2
 			textIdx += 1
-		} else if patternIdx < patternLen && (pattern[patternIdx] == '_' || pattern[patternIdx] == text[textIdx]) {
-			// handle non escaped characters
+		} else if patternIdx < patternLen && (pattern[patternIdx] == '_' ||
+			(pattern[patternIdx] != '%' && pattern[patternIdx] == text[textIdx])) {
+			// handle non escaped characters. An unescaped % is always a wildcard,
+			// even when the text has a % at this position
 			textIdx += 1
 			patternIdx += 1
 		} else if patternIdx < patternLen && pattern[patternIdx] == '%' {
