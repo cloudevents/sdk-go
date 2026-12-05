@@ -1213,6 +1213,88 @@ func TestCloudEventUnmarshalling_invalidOrdering(t *testing.T) {
 	}
 }
 
+func TestUnmarshalJSON_V1DataAndDataBase64MutuallyExclusive(t *testing.T) {
+	testCases := map[string]string{
+		"specversion -> datacontenttype -> data -> data_base64": `{
+			"specversion": "1.0",
+			"datacontenttype": "application/json",
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data": {"hello": "world"},
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0="
+		}`,
+		"specversion -> datacontenttype -> data_base64 -> data": `{
+			"specversion": "1.0",
+			"datacontenttype": "application/json",
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0=",
+			"data": {"hello": "world"}
+		}`,
+		"specversion -> data -> data_base64 (no datacontenttype)": `{
+			"specversion": "1.0",
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data": {"hello": "world"},
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0="
+		}`,
+		"specversion -> data_base64 -> data (no datacontenttype)": `{
+			"specversion": "1.0",
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0=",
+			"data": {"hello": "world"}
+		}`,
+		"data -> data_base64 -> specversion": `{
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data": {"hello": "world"},
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0=",
+			"specversion": "1.0"
+		}`,
+		"data_base64 -> data -> specversion": `{
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0=",
+			"data": {"hello": "world"},
+			"specversion": "1.0"
+		}`,
+		"data -> specversion -> data_base64": `{
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data": {"hello": "world"},
+			"specversion": "1.0",
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0="
+		}`,
+		"data_base64 -> specversion -> data": `{
+			"id": "test123",
+			"source": "/test/source",
+			"type": "test.event.type",
+			"data_base64": "eyJoZWxsbyI6IndvcmxkIn0=",
+			"specversion": "1.0",
+			"data": {"hello": "world"}
+		}`,
+	}
+
+	for name, payload := range testCases {
+		t.Run(name, func(t *testing.T) {
+			e := &event.Event{}
+			err := e.UnmarshalJSON([]byte(payload))
+			var verr event.ValidationError
+			if assert.ErrorAs(t, err, &verr) {
+				assert.Contains(t, verr.Error(), "mutually exclusive")
+			}
+		})
+	}
+}
+
 // This is a little hack we need to create a json ordered.
 // This makes the bench reproducible for unmarshal
 type orderedJsonObjectBuilder strings.Builder
