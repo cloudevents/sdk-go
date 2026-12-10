@@ -6,6 +6,7 @@
 package event
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -353,15 +354,29 @@ func consumeDataAsBytes(e *Event, isBase64 bool, b []byte) error {
 	if isBase64 {
 		e.DataBase64 = true
 
+		// The cached token keeps any whitespace that followed the colon.
+		token := bytes.TrimLeft(b, " \t\r\n")
+
 		// The raw token must be a quoted JSON string, e.g. "AAAA", before we
 		// can safely strip the surrounding quotes. Anything shorter than two
 		// bytes or not wrapped in quotes is not a valid base64 string token.
-		if len(b) < 2 || b[0] != '"' || b[len(b)-1] != '"' {
+		if len(token) < 2 || token[0] != '"' || token[len(token)-1] != '"' {
 			return ValidationError{"data_base64": errors.New("expected string")}
 		}
 
+		var base64Encoded []byte
+		if bytes.IndexByte(token, '\\') < 0 {
+			base64Encoded = token[1 : len(token)-1] // remove quotes
+		} else {
+			// JSON escapes such as \u002B or \/ need decoding first
+			var unescaped string
+			if err := json.Unmarshal(token, &unescaped); err != nil {
+				return err
+			}
+			base64Encoded = []byte(unescaped)
+		}
+
 		// Allocate payload byte buffer
-		base64Encoded := b[1 : len(b)-1] // remove quotes
 		e.DataEncoded = make([]byte, base64.StdEncoding.DecodedLen(len(base64Encoded)))
 		length, err := base64.StdEncoding.Decode(e.DataEncoded, base64Encoded)
 		if err != nil {
