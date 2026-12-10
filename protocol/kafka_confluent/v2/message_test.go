@@ -109,11 +109,11 @@ func TestNewMessage(t *testing.T) {
 
 			var err error
 			if tt.expectedEncoding == binding.EncodingStructured {
-				err = msg.ReadStructured(ctx, (*kafkaMessageWriter)(tt.consumerMessage))
+				err = msg.ReadStructured(ctx, &kafkaMessageWriter{Message: tt.consumerMessage})
 			}
 
 			if tt.expectedEncoding == binding.EncodingBinary {
-				err = msg.ReadBinary(ctx, (*kafkaMessageWriter)(tt.consumerMessage))
+				err = msg.ReadBinary(ctx, &kafkaMessageWriter{Message: tt.consumerMessage})
 			}
 			require.Nil(t, err)
 		})
