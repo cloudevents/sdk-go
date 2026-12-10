@@ -238,13 +238,15 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 				return fmt.Errorf("datacontenttype was already provided")
 			}
 
-			dct := iterator.ReadString()
+			// A null value leaves the attribute unset, as it does when
+			// datacontenttype comes before specversion.
+			dct := readStrPtr(iterator)
 
 			switch ctx := out.Context.(type) {
 			case *EventContextV03:
-				ctx.DataContentType = &dct
+				ctx.DataContentType = dct
 			case *EventContextV1:
-				ctx.DataContentType = &dct
+				ctx.DataContentType = dct
 			}
 			appendFlag(&state, dataContentTypeFlag)
 			continue
