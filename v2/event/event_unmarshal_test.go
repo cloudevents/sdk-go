@@ -411,6 +411,45 @@ func TestUnmarshal(t *testing.T) {
 				DataBase64:  true,
 			},
 		},
+		"base64 data v1.0 - whitespace and no datacontenttype": {
+			body: []byte(`{
+				"specversion" : "1.0",
+				"type" : "com.example.test",
+				"source" : "http://example.com/source",
+				"id" : "ABC-123",
+				"data_base64" : "eyAieHl6IjogMTIzIH0="
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{ "xyz": 123 }`),
+				DataBase64:  true,
+			},
+		},
+		"base64 data v1.0 - escaped json string before datacontenttype": {
+			body: []byte(`{
+				"specversion":     "1.0",
+				"id":              "ABC-123",
+				"type":            "com.example.test",
+				"source":          "http://example.com/source",
+				"data_base64":"\u002B\u002B\u002B\u002B",
+				"datacontenttype": "text/plain"
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:            "com.example.test",
+					Source:          *sourceV1,
+					ID:              "ABC-123",
+					DataContentType: event.StringOfTextPlain(),
+				}.AsV1(),
+				// base64 decode of "++++"
+				DataEncoded: []byte{0xfb, 0xef, 0xbe},
+				DataBase64:  true,
+			},
+		},
 		"base64 xml encoded data v1.0": {
 			body: mustJsonMarshal(t, map[string]interface{}{
 				"specversion":     "1.0",
