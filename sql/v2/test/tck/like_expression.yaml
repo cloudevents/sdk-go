@@ -49,6 +49,9 @@ tests:
   - name: Percentage operator matches a value containing a percentage character (3)
     expression: "'a%bd' LIKE 'a%c'"
     result: false
+  - name: Escaped percentage character does not match a backslash followed by a percentage character
+    expression: "'\\%abc' LIKE '\\%'"
+    result: false
 
   - name: Underscore operator (1)
     expression: "'abc' LIKE 'a_b_c'"

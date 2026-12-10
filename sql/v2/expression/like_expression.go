@@ -53,19 +53,21 @@ func matchString(text, pattern string) bool {
 	}
 
 	for textIdx < textLen {
-		if patternIdx < patternLen-1 && pattern[patternIdx] == '\\' &&
-			((pattern[patternIdx+1] == '_' || pattern[patternIdx+1] == '%') &&
-				pattern[patternIdx+1] == text[textIdx]) {
+		// an escaped \% or \_ is one unit that only matches its own character
+		escaped := patternIdx < patternLen-1 && pattern[patternIdx] == '\\' &&
+			(pattern[patternIdx+1] == '_' || pattern[patternIdx+1] == '%')
+
+		if escaped && pattern[patternIdx+1] == text[textIdx] {
 			// handle escaped characters -> pattern needs to increment two places here
 			patternIdx += 2
 			textIdx += 1
-		} else if patternIdx < patternLen && (pattern[patternIdx] == '_' ||
+		} else if !escaped && patternIdx < patternLen && (pattern[patternIdx] == '_' ||
 			(pattern[patternIdx] != '%' && pattern[patternIdx] == text[textIdx])) {
 			// handle non escaped characters. An unescaped % is always a wildcard,
 			// even when the text has a % at this position
 			textIdx += 1
 			patternIdx += 1
-		} else if patternIdx < patternLen && pattern[patternIdx] == '%' {
+		} else if !escaped && patternIdx < patternLen && pattern[patternIdx] == '%' {
 			// handle wildcard characters
 			lastWildcardIdx = patternIdx
 			lastMatchIdx = textIdx
