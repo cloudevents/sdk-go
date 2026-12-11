@@ -12,6 +12,9 @@ tests:
   - name: LENGTH (4)
     expression: "LENGTH(TRUE)"
     result: 4
+  - name: LENGTH (5)
+    expression: "LENGTH('héllo')"
+    result: 5
 
   - name: CONCAT (1)
     expression: "CONCAT('a', 'b', 'c')"
@@ -83,6 +86,9 @@ tests:
     expression: LEFT('abc', -2)
     result: "abc"
     error: functionEvaluation
+  - name: LEFT (5)
+    expression: LEFT('héllo', 2)
+    result: hé
 
   - name: RIGHT (1)
     expression: RIGHT('abc', 2)
@@ -97,6 +103,9 @@ tests:
     expression: RIGHT('abc', -2)
     result: "abc"
     error: functionEvaluation
+  - name: RIGHT (5)
+    expression: RIGHT('héllo', 4)
+    result: éllo
 
   - name: SUBSTRING (1)
     expression: "SUBSTRING('abcdef', 1)"
@@ -141,3 +150,12 @@ tests:
     expression: "SUBSTRING('abcdef', -10, 10)"
     result: ""
     error: functionEvaluation
+  - name: SUBSTRING (14)
+    expression: "SUBSTRING('héllo', 2)"
+    result: éllo
+  - name: SUBSTRING (15)
+    expression: "SUBSTRING('héllo', -4, 2)"
+    result: él
+  - name: SUBSTRING (16)
+    expression: "SUBSTRING('héllo', 5)"
+    result: o
