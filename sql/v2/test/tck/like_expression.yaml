@@ -101,6 +101,19 @@ tests:
     expression: "'abc' LIKE 'a\\%b\\%c'"
     result: false
 
+  - name: Underscore operator matches a multi-byte character (1)
+    expression: "'aéb' LIKE 'a_b'"
+    result: true
+  - name: Underscore operator matches a multi-byte character (2)
+    expression: "'a😀b' LIKE 'a_b'"
+    result: true
+  - name: Underscore operator does not match part of a multi-byte character
+    expression: "'é' LIKE '__'"
+    result: false
+  - name: Percentage operator does not match part of a multi-byte character
+    expression: "'€cd' LIKE '%__c%'"
+    result: false
+
   - name: With access to event attributes
     expression: "myext LIKE 'abc%123\\%456\\_d_f'"
     eventOverrides:

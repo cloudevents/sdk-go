@@ -6,6 +6,8 @@
 package expression
 
 import (
+	"unicode/utf8"
+
 	cesql "github.com/cloudevents/sdk-go/sql/v2"
 	"github.com/cloudevents/sdk-go/sql/v2/utils"
 	cloudevents "github.com/cloudevents/sdk-go/v2"
@@ -65,7 +67,13 @@ func matchString(text, pattern string) bool {
 			(pattern[patternIdx] != '%' && pattern[patternIdx] == text[textIdx])) {
 			// handle non escaped characters. An unescaped % is always a wildcard,
 			// even when the text has a % at this position
-			textIdx += 1
+			if pattern[patternIdx] == '_' {
+				// _ matches one character, which can be more than one byte long
+				_, size := utf8.DecodeRuneInString(text[textIdx:])
+				textIdx += size
+			} else {
+				textIdx += 1
+			}
 			patternIdx += 1
 		} else if !escaped && patternIdx < patternLen && pattern[patternIdx] == '%' {
 			// handle wildcard characters
@@ -73,9 +81,10 @@ func matchString(text, pattern string) bool {
 			lastMatchIdx = textIdx
 			patternIdx += 1
 		} else if lastWildcardIdx != -1 {
-			// greedy match didn't work, try again from the last known match
+			// greedy match didn't work, try again one character after the last known match
 			patternIdx = lastWildcardIdx + 1
-			lastMatchIdx += 1
+			_, size := utf8.DecodeRuneInString(text[lastMatchIdx:])
+			lastMatchIdx += size
 			textIdx = lastMatchIdx
 		} else {
 			return false
