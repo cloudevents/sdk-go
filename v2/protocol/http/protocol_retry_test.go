@@ -9,6 +9,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -278,6 +280,242 @@ func TestRequest_transportErrorIsUndelivered(t *testing.T) {
 			assert.True(t, protocol.IsUndelivered(got), "transport error should be undelivered, got %v", got)
 			assert.False(t, protocol.IsACK(got))
 			assert.False(t, protocol.IsNACK(got))
+		})
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+
+	testCases := map[string]struct {
+		value     string
+		want      time.Duration
+		wantValid bool
+	}{
+		"empty":              {value: ""},
+		"delay-seconds":      {value: "120", want: 2 * time.Minute, wantValid: true},
+		"zero":               {value: "0", want: 0, wantValid: true},
+		"surrounding space":  {value: " 5 ", want: 5 * time.Second, wantValid: true},
+		"negative":           {value: "-5"},
+		"fractional":         {value: "1.5"},
+		"explicit plus":      {value: "+5"},
+		"garbage":            {value: "soon"},
+		"huge, clamped":      {value: "99999999999999999999999999", want: time.Duration(maxRetryAfterSeconds) * time.Second, wantValid: true},
+		"http-date":          {value: now.Add(30 * time.Second).Format(http.TimeFormat), want: 30 * time.Second, wantValid: true},
+		"http-date in past":  {value: now.Add(-time.Hour).Format(http.TimeFormat), want: -time.Hour, wantValid: true},
+		"malformed date":     {value: "Wed, 21 Oct 2015 07:28 GMT"},
+		"date with timezone": {value: "Wed, 21 Oct 2015 07:28:00 +0100"},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			got, valid := parseRetryAfter(tc.value, now)
+			assert.Equal(t, tc.wantValid, valid)
+			if tc.wantValid {
+				assert.Equal(t, tc.want, got)
+			} else {
+				assert.Zero(t, got)
+			}
+		})
+	}
+}
+
+func TestRequestWithRetries_retryAfter(t *testing.T) {
+	const (
+		// Upper bounds are deliberately loose to keep the tests stable on
+		// slow machines; what matters is that a 60s header never waits 60s.
+		noWaitMax   = 3 * time.Second
+		waitedMax   = 10 * time.Second
+		neverWaited = 60 * time.Second
+	)
+
+	testCases := map[string]struct {
+		statusCodes []int
+		retryAfter  func() string
+		retries     int
+
+		wantMinElapsed   time.Duration
+		wantMaxElapsed   time.Duration
+		wantRequestCount int
+		wantStatusCode   int
+	}{
+		"429 delay-seconds": {
+			statusCodes:      []int{429, 200},
+			retryAfter:       func() string { return "1" },
+			retries:          3,
+			wantMinElapsed:   time.Second,
+			wantMaxElapsed:   waitedMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"503 delay-seconds": {
+			statusCodes:      []int{503, 200},
+			retryAfter:       func() string { return "1" },
+			retries:          3,
+			wantMinElapsed:   time.Second,
+			wantMaxElapsed:   waitedMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"429 http-date": {
+			statusCodes: []int{429, 200},
+			// HTTP-date has no sub-second precision, so a date two seconds
+			// out is between one and two seconds away.
+			retryAfter:       func() string { return time.Now().Add(2 * time.Second).UTC().Format(http.TimeFormat) },
+			retries:          3,
+			wantMinElapsed:   time.Second,
+			wantMaxElapsed:   waitedMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"longer backoff wins": {
+			statusCodes:      []int{503, 200},
+			retryAfter:       func() string { return "0" },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"invalid value falls back to backoff": {
+			statusCodes:      []int{429, 200},
+			retryAfter:       func() string { return "soon" },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"http-date in the past": {
+			statusCodes:      []int{503, 200},
+			retryAfter:       func() string { return time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat) },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"no header": {
+			statusCodes:      []int{429, 200},
+			retryAfter:       func() string { return "" },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
+		"non-retriable status is not held back": {
+			statusCodes:      []int{500, 200},
+			retryAfter:       func() string { return "60" },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 1,
+			wantStatusCode:   500,
+		},
+		"no retries left is not held back": {
+			statusCodes:      []int{429},
+			retryAfter:       func() string { return "60" },
+			retries:          0,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 1,
+			wantStatusCode:   429,
+		},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			var (
+				mu           sync.Mutex
+				requestCount int
+			)
+			handler := func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				code := tc.statusCodes[requestCount]
+				requestCount++
+				mu.Unlock()
+
+				if v := tc.retryAfter(); v != "" {
+					w.Header().Set("Retry-After", v)
+				}
+				http.Error(w, http.StatusText(code), code)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(handler))
+			defer srv.Close()
+
+			p, err := New(WithClient(http.Client{Timeout: time.Second}))
+			require.NoError(t, err)
+
+			ctx := cecontext.WithTarget(context.Background(), srv.URL)
+			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
+			ctxWithRetries := cecontext.WithRetriesLinearBackoff(ctx, time.Nanosecond, tc.retries)
+
+			dummyEvent := newEvent(t, "", nil)
+			dummyMsg := binding.ToMessage(&dummyEvent)
+
+			start := time.Now()
+			_, got := p.Request(ctxWithRetries, dummyMsg)
+			elapsed := time.Since(start)
+
+			mu.Lock()
+			count := requestCount
+			mu.Unlock()
+			assert.Equal(t, tc.wantRequestCount, count)
+
+			var retries *RetriesResult
+			require.True(t, protocol.ResultAs(got, &retries), "expected a RetriesResult, got %v", got)
+			res, ok := retries.Result.(*Result)
+			require.True(t, ok, "expected a http Result, got %v", retries.Result)
+			assert.Equal(t, tc.wantStatusCode, res.StatusCode)
+
+			assert.GreaterOrEqual(t, elapsed, tc.wantMinElapsed, "retried before the Retry-After delay elapsed")
+			assert.Less(t, elapsed, tc.wantMaxElapsed, "waited longer than expected")
+			assert.Less(t, elapsed, neverWaited)
+		})
+	}
+}
+
+func TestRequestWithRetries_retryAfterContextCancelled(t *testing.T) {
+	testCases := map[string]struct {
+		retryAfter func() string
+	}{
+		"delay-seconds": {retryAfter: func() string { return "60" }},
+		"http-date":     {retryAfter: func() string { return time.Now().Add(time.Hour).UTC().Format(http.TimeFormat) }},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			var requestCount int32
+			handler := func(w http.ResponseWriter, _ *http.Request) {
+				atomic.AddInt32(&requestCount, 1)
+				w.Header().Set("Retry-After", tc.retryAfter())
+				http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(handler))
+			defer srv.Close()
+
+			p, err := New(WithClient(http.Client{Timeout: 5 * time.Second}))
+			require.NoError(t, err)
+
+			ctx := cecontext.WithTarget(context.Background(), srv.URL)
+			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
+			ctx = cecontext.WithRetriesLinearBackoff(ctx, time.Nanosecond, 3)
+			ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel()
+
+			dummyEvent := newEvent(t, "", nil)
+			dummyMsg := binding.ToMessage(&dummyEvent)
+
+			start := time.Now()
+			_, got := p.Request(ctx, dummyMsg)
+			elapsed := time.Since(start)
+
+			assert.Less(t, elapsed, 5*time.Second, "the Retry-After wait ignored context cancellation")
+			assert.Equal(t, int32(1), atomic.LoadInt32(&requestCount))
+
+			require.Error(t, got)
+			assert.True(t, protocol.IsNACK(got), "expected a NACK, got %v", got)
+			var retries *RetriesResult
+			require.True(t, protocol.ResultAs(got, &retries))
+			assert.Equal(t, 0, retries.Retries)
+			res, ok := retries.Result.(*Result)
+			require.True(t, ok, "expected a http Result, got %v", retries.Result)
+			assert.Equal(t, http.StatusTooManyRequests, res.StatusCode)
 		})
 	}
 }

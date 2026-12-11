@@ -10,7 +10,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -91,11 +94,26 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 			}
 		}
 
+		// Read Retry-After before backing off, so that an HTTP-date is
+		// measured from the time the response was received.
+		retryAfter := retryAfterFrom(msg, time.Now())
+
 		// total tries = retry + 1
+		backoffStart := time.Now()
 		if err = params.Backoff(ctx, retry+1); err != nil {
 			// do not try again.
 			cecontext.LoggerFrom(ctx).Debugw("backoff error, will not try again", zap.Error(err))
 			return msg, NewRetriesResult(result, retry, start, results)
+		}
+
+		// Never retry sooner than the server asked us to: if the backoff
+		// already covered the requested delay, retry right away.
+		if remaining := retryAfter - time.Since(backoffStart); remaining > 0 {
+			if err = waitFor(ctx, remaining); err != nil {
+				// do not try again.
+				cecontext.LoggerFrom(ctx).Debugw("retry-after wait interrupted, will not try again", zap.Error(err))
+				return msg, NewRetriesResult(result, retry, start, results)
+			}
 		}
 
 		retry++
@@ -105,6 +123,78 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 			// avoid leak, forget message, ignore error
 			_ = msg.Finish(nil)
 		}
+	}
+}
+
+const retryAfterHeader = "Retry-After"
+
+// maxRetryAfterSeconds is the largest delay-seconds value that fits in a
+// time.Duration. Larger values are clamped to it rather than overflowing.
+const maxRetryAfterSeconds = uint64(math.MaxInt64 / int64(time.Second))
+
+// retryAfterFrom returns how long the server asked us to wait before retrying,
+// as advertised by the Retry-After header of the response carried by msg.
+// It returns 0 when the response has no valid Retry-After header.
+func retryAfterFrom(msg binding.Message, now time.Time) time.Duration {
+	m, ok := msg.(*Message)
+	if !ok {
+		return 0
+	}
+	d, ok := parseRetryAfter(m.Header.Get(retryAfterHeader), now)
+	if !ok {
+		return 0
+	}
+	return d
+}
+
+// parseRetryAfter parses the value of a Retry-After header as defined by
+// RFC 9110, section 10.2.3: either delay-seconds (a non-negative integer) or
+// an HTTP-date. It returns the delay relative to now and whether the value was
+// valid. A date that already passed yields a non-positive delay.
+func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+
+	if isDigits(value) {
+		secs, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			// Only a range error is possible, clamp instead of overflowing.
+			secs = maxRetryAfterSeconds
+		}
+		if secs > maxRetryAfterSeconds {
+			secs = maxRetryAfterSeconds
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+
+	if date, err := http.ParseTime(value); err == nil {
+		return date.Sub(now), true
+	}
+
+	return 0, false
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// waitFor blocks for d, or until ctx is done, whichever happens first.
+func waitFor(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
