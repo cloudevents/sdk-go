@@ -18,10 +18,21 @@ import (
 	"github.com/cloudevents/sdk-go/v2/types"
 )
 
+const dataFlag uint8 = 1 << 3
 const specVersionV03Flag uint8 = 1 << 4
 const specVersionV1Flag uint8 = 1 << 5
 const dataBase64Flag uint8 = 1 << 6
 const dataContentTypeFlag uint8 = 1 << 7
+
+var errMutuallyExclusiveData = errors.New("data and data_base64 are mutually exclusive")
+
+func markDataField(state *uint8, field string, flag, conflictFlag uint8) error {
+	if checkFlag(*state, conflictFlag) {
+		return ValidationError{field: errMutuallyExclusiveData}
+	}
+	appendFlag(state, flag)
+	return nil
+}
 
 func checkFlag(state uint8, flag uint8) bool {
 	return state&flag != 0
@@ -127,6 +138,9 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 					}
 				}
 				if dataBase64 != nil {
+					if err := markDataField(&state, "data_base64", dataBase64Flag, dataFlag); err != nil {
+						return err
+					}
 					stream := jsoniter.ConfigFastest.BorrowStream(nil)
 					defer jsoniter.ConfigFastest.ReturnStream(stream)
 					dataBase64.WriteTo(stream)
@@ -134,7 +148,6 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 					if stream.Error != nil {
 						return stream.Error
 					}
-					appendFlag(&state, dataBase64Flag)
 				}
 
 				// ... add all remaining fields as extensions.
@@ -216,6 +229,7 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 				appendFlag(&state, dataContentTypeFlag)
 			case "data":
 				cachedData = iterator.SkipAndReturnBytes()
+				appendFlag(&state, dataFlag)
 			case "data_base64":
 				dataBase64 = iterator.ReadAny()
 			case "dataschema":
@@ -274,8 +288,18 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 		// (checkFlag(state, specVersionV03Flag) && !(checkFlag(state, dataContentTypeFlag) && checkFlag(state, dataBase64Flag)) && key == "data")
 		if (state&(specVersionV1Flag|dataContentTypeFlag) == specVersionV1Flag && (key == "data" || key == "data_base64")) ||
 			((state&specVersionV03Flag == specVersionV03Flag) && (state&(dataContentTypeFlag|dataBase64Flag) != (dataContentTypeFlag | dataBase64Flag)) && key == "data") {
-			if key == "data_base64" {
-				appendFlag(&state, dataBase64Flag)
+			if key == "data" {
+				if checkFlag(state, specVersionV1Flag) {
+					if err := markDataField(&state, "data", dataFlag, dataBase64Flag); err != nil {
+						return err
+					}
+				} else {
+					appendFlag(&state, dataFlag)
+				}
+			} else if key == "data_base64" {
+				if err := markDataField(&state, "data_base64", dataBase64Flag, dataFlag); err != nil {
+					return err
+				}
 			}
 			cachedData = iterator.SkipAndReturnBytes()
 			continue
@@ -321,8 +345,14 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 			case "dataschema":
 				eventContext.DataSchema = readUriPtr(iterator)
 			case "data":
+				if err := markDataField(&state, "data", dataFlag, dataBase64Flag); err != nil {
+					return err
+				}
 				iterator.Error = consumeData(out, false, iterator)
 			case "data_base64":
+				if err := markDataField(&state, "data_base64", dataBase64Flag, dataFlag); err != nil {
+					return err
+				}
 				iterator.Error = consumeData(out, true, iterator)
 			default:
 				if eventContext.Extensions == nil {
