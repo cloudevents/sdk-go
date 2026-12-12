@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudevents/sdk-go/v2/binding"
 	. "github.com/cloudevents/sdk-go/v2/binding/test"
+	"github.com/cloudevents/sdk-go/v2/binding/transformer"
 	"github.com/cloudevents/sdk-go/v2/event"
 	. "github.com/cloudevents/sdk-go/v2/test"
 )
@@ -79,4 +80,16 @@ func TestWriteProducerMessage(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestWriteProducerMessageDeleteExtension checks that DeleteExtension removes
+// the extension rather than failing the write. A transformer removes a value by
+// returning nil, which the writer has to treat as a delete and nothing else.
+func TestWriteProducerMessageDeleteExtension(t *testing.T) {
+	out := &kafka.Message{TopicPartition: topicPartition}
+	err := WriteProducerMessage(ctx, NewMessage(binaryConsumerMessage), out, transformer.DeleteExtension(KafkaTopicKey))
+	require.NoError(t, err)
+
+	_, ok := headerValue(out, prefix+KafkaTopicKey)
+	require.False(t, ok, "expected the extension to be removed, headers: %v", out.Headers)
 }
