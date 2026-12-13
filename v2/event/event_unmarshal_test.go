@@ -450,6 +450,81 @@ func TestUnmarshal(t *testing.T) {
 				DataBase64:  true,
 			},
 		},
+		"base64 data v0.3 - whitespace and data before datacontentencoding": {
+			body: []byte(`{
+				"specversion" : "0.3",
+				"datacontenttype" : "application/json",
+				"type" : "com.example.test",
+				"source" : "http://example.com/source",
+				"id" : "ABC-123",
+				"data" : "eyAieHl6IjogMTIzIH0=",
+				"datacontentencoding" : "base64"
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:                "com.example.test",
+					Source:              *source,
+					ID:                  "ABC-123",
+					DataContentType:     event.StringOfApplicationJSON(),
+					DataContentEncoding: event.StringOfBase64(),
+				}.AsV03(),
+				DataEncoded: []byte(`{ "xyz": 123 }`),
+				DataBase64:  true,
+			},
+		},
+		"json data v1.0 - whitespace and no datacontenttype": {
+			body: []byte(`{
+				"specversion" : "1.0",
+				"type" : "com.example.test",
+				"source" : "http://example.com/source",
+				"id" : "ABC-123",
+				"data" : { "xyz": 123 }
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{ "xyz": 123 }`),
+			},
+		},
+		"json data v1.0 - whitespace and datacontenttype before data": {
+			body: []byte(`{
+				"specversion" : "1.0",
+				"datacontenttype" : "application/json",
+				"type" : "com.example.test",
+				"source" : "http://example.com/source",
+				"id" : "ABC-123",
+				"data" : { "xyz": 123 }
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:            "com.example.test",
+					Source:          *sourceV1,
+					ID:              "ABC-123",
+					DataContentType: event.StringOfApplicationJSON(),
+				}.AsV1(),
+				DataEncoded: []byte(`{ "xyz": 123 }`),
+			},
+		},
+		"json data v1.0 - whitespace and data before specversion": {
+			body: []byte(`{
+				"data" : { "xyz": 123 },
+				"specversion" : "1.0",
+				"type" : "com.example.test",
+				"source" : "http://example.com/source",
+				"id" : "ABC-123"
+			}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{ "xyz": 123 }`),
+			},
+		},
 		"base64 xml encoded data v1.0": {
 			body: mustJsonMarshal(t, map[string]interface{}{
 				"specversion":     "1.0",
