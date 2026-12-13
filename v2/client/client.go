@@ -260,7 +260,7 @@ func (c *ceClient) StartReceiver(ctx context.Context, fn interface{}) error {
 				}
 
 				callback := func() {
-					if err := c.invoker.Invoke(ctx, msg, respFn); err != nil {
+					if err := c.invoker.Invoke(ctx, msg, respFn); !protocol.IsACK(err) {
 						cecontext.LoggerFrom(ctx).Warn("Error while handling a message: ", err)
 					}
 				}

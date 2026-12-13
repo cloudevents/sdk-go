@@ -56,7 +56,10 @@ type receiveInvoker struct {
 
 func (r *receiveInvoker) Invoke(ctx context.Context, m binding.Message, respFn protocol.ResponseFn) (err error) {
 	defer func() {
-		err = m.Finish(err)
+		finishErr := m.Finish(err)
+		if err == nil {
+			err = finishErr
+		}
 	}()
 
 	var respMsg binding.Message
