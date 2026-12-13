@@ -6,6 +6,7 @@
 package event
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -215,7 +216,7 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 				datacontenttype = readStrPtr(iterator)
 				appendFlag(&state, dataContentTypeFlag)
 			case "data":
-				cachedData = iterator.SkipAndReturnBytes()
+				cachedData = readRawValue(iterator)
 			case "data_base64":
 				dataBase64 = iterator.ReadAny()
 			case "dataschema":
@@ -277,7 +278,7 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 			if key == "data_base64" {
 				appendFlag(&state, dataBase64Flag)
 			}
-			cachedData = iterator.SkipAndReturnBytes()
+			cachedData = readRawValue(iterator)
 			continue
 		}
 
@@ -360,8 +361,19 @@ func consumeDataAsBytes(e *Event, isBase64 bool, b []byte) error {
 			return ValidationError{"data_base64": errors.New("expected string")}
 		}
 
+		var base64Encoded []byte
+		if bytes.IndexByte(b, '\\') < 0 {
+			base64Encoded = b[1 : len(b)-1] // remove quotes
+		} else {
+			// JSON escapes such as \u002B or \/ need decoding first
+			var unescaped string
+			if err := json.Unmarshal(b, &unescaped); err != nil {
+				return err
+			}
+			base64Encoded = []byte(unescaped)
+		}
+
 		// Allocate payload byte buffer
-		base64Encoded := b[1 : len(b)-1] // remove quotes
 		e.DataEncoded = make([]byte, base64.StdEncoding.DecodedLen(len(base64Encoded)))
 		length, err := base64.StdEncoding.Decode(e.DataEncoded, base64Encoded)
 		if err != nil {
@@ -418,8 +430,14 @@ func consumeData(e *Event, isBase64 bool, iter *jsoniter.Iterator) error {
 		return nil
 	}
 
-	e.DataEncoded = iter.SkipAndReturnBytes()
+	e.DataEncoded = readRawValue(iter)
 	return nil
+}
+
+// readRawValue returns the raw bytes of the next value. jsoniter starts the
+// capture right after the colon so we drop the whitespace before the value.
+func readRawValue(iter *jsoniter.Iterator) []byte {
+	return bytes.TrimLeft(iter.SkipAndReturnBytes(), " \t\r\n")
 }
 
 func readUriRef(iter *jsoniter.Iterator) types.URIRef {
