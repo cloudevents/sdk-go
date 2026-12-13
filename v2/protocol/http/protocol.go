@@ -329,10 +329,9 @@ func (p *Protocol) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 // through the incoming channel, so a request cancelled mid-flight can no longer
 // orphan a concurrent request's queued send (see issue #1332).
 //
-// handle must invoke the supplied protocol.ResponseFn exactly once, before it
-// returns; the method blocks until the response is written. As a convenience,
-// if handle returns an error without having responded, the error is turned into
-// the response.
+// handle may call the supplied protocol.ResponseFn once, before it returns.
+// If it does not, the error it returns is written as the response, or a 200
+// when it returns nil. Most callers want client.NewHTTPReceiveHandler instead.
 func (p *Protocol) ServeHTTPWithHandler(rw http.ResponseWriter, req *http.Request, handle func(ctx context.Context, m binding.Message, respFn protocol.ResponseFn) error) {
 	p.serveHTTP(rw, req, handle)
 }
@@ -457,7 +456,7 @@ func (p *Protocol) serveHTTP(rw http.ResponseWriter, req *http.Request, handle f
 		// concurrent request's cancellation cannot strand this delivery.
 		//
 		// respond guards fn with sync.Once so it runs at most once, whether
-		// handle responds itself or returns an error that we finalize below.
+		// handle responds itself or we finalize the response below.
 		var once sync.Once
 		respond := func(ctx context.Context, respMsg binding.Message, res protocol.Result, transformers ...binding.Transformer) error {
 			var (
@@ -470,11 +469,11 @@ func (p *Protocol) serveHTTP(rw http.ResponseWriter, req *http.Request, handle f
 			}
 			return err
 		}
-		if err := handle(req.Context(), m, respond); err != nil {
-			// handle returned an error; turn it into the response. A no-op if
-			// handle already responded.
-			_ = respond(req.Context(), nil, err)
-		}
+		err := handle(req.Context(), m, respond)
+		// Always finalize once handle returns, so a handle that returns without
+		// responding cannot leave wg.Wait blocked forever. The error (or a 200
+		// for nil) becomes the response; a no-op if handle already responded.
+		_ = respond(req.Context(), nil, err)
 		// Block until the ResponseFn has run so net/http cannot finalize the
 		// response before it is written.
 		wg.Wait()
