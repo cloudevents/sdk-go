@@ -641,6 +641,75 @@ func TestUnmarshal(t *testing.T) {
 				}.AsV1(),
 			},
 		},
+		"null datacontenttype after specversion v1.0": {
+			// mustJsonMarshal sorts the keys, which would put datacontenttype
+			// before specversion, so the body is written out by hand.
+			body: []byte(`{"specversion":"1.0","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","datacontenttype":null,"data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
+		"null datacontenttype after specversion v0.3": {
+			body: []byte(`{"specversion":"0.3","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","datacontenttype":null,"data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:   "com.example.test",
+					Source: *source,
+					ID:     "ABC-123",
+				}.AsV03(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
+		"empty datacontenttype before specversion v1.0": {
+			// An empty datacontenttype is read as unset, wherever it appears.
+			body: []byte(`{"datacontenttype":"","specversion":"1.0","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
+		"empty datacontenttype after specversion v1.0": {
+			body: []byte(`{"specversion":"1.0","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","datacontenttype":"","data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV1{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV1(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
+		"empty datacontenttype before specversion v0.3": {
+			body: []byte(`{"datacontenttype":"","specversion":"0.3","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:   "com.example.test",
+					Source: *source,
+					ID:     "ABC-123",
+				}.AsV03(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
+		"empty datacontenttype after specversion v0.3": {
+			body: []byte(`{"specversion":"0.3","id":"ABC-123","type":"com.example.test","source":"http://example.com/source","datacontenttype":"","data":{"a":42}}`),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:   "com.example.test",
+					Source: *source,
+					ID:     "ABC-123",
+				}.AsV03(),
+				DataEncoded: []byte(`{"a":42}`),
+			},
+		},
 	}
 	for n, tc := range testCases {
 		t.Run(n, func(t *testing.T) {
