@@ -8,6 +8,7 @@ package amqp
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -16,96 +17,144 @@ import (
 
 	"github.com/Azure/go-amqp"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/cloudevents/sdk-go/v2/client"
-	cecontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/cloudevents/sdk-go/v2/event"
 )
 
 func TestReceiveReturnsEOFWhenLinkStops(t *testing.T) {
 	forced := amqpError("amqp:internal-error", "Connection forced")
-	tests := map[string]func(*testing.T, *Protocol, *amqp.Client, *fakeBroker){
-		"protocol closed": func(t *testing.T, p *Protocol, _ *amqp.Client, _ *fakeBroker) {
-			require.NoError(t, p.Close(context.Background()))
+	tests := map[string]struct {
+		stop    func(*testing.T, *Protocol, *amqp.Client, *fakeBroker)
+		wantErr bool
+	}{
+		"protocol closed": {
+			stop: func(t *testing.T, p *Protocol, _ *amqp.Client, _ *fakeBroker) {
+				require.NoError(t, p.Close(context.Background()))
+			},
 		},
-		"client closed": func(t *testing.T, _ *Protocol, c *amqp.Client, _ *fakeBroker) {
-			require.NoError(t, c.Close())
+		"client closed": {
+			stop: func(t *testing.T, _ *Protocol, c *amqp.Client, _ *fakeBroker) {
+				require.NoError(t, c.Close())
+			},
+			wantErr: true,
 		},
-		"broker detaches the link": func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
-			// handle, closed, error
-			b.send(performDetach, amqpUint(0), amqpTrue, forced)
+		"broker detaches the link": {
+			stop: func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				// handle, closed, error
+				b.send(performDetach, amqpUint(0), amqpTrue, forced)
+			},
+			wantErr: true,
 		},
-		"broker ends the session": func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
-			b.send(performEnd, forced)
+		"broker ends the session": {
+			stop: func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				b.send(performEnd, forced)
+			},
+			wantErr: true,
 		},
-		"broker closes the connection": func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
-			b.send(performClose, forced)
+		"broker closes the connection": {
+			stop: func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				b.send(performClose, forced)
+			},
+			wantErr: true,
 		},
-		"connection reset": func(t *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
-			require.NoError(t, b.conn.SetLinger(0))
-			require.NoError(t, b.conn.Close())
+		"connection dropped": {
+			stop: func(t *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				require.NoError(t, b.conn.CloseWrite())
+			},
+			wantErr: true,
+		},
+		"connection reset": {
+			stop: func(t *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				require.NoError(t, b.conn.SetLinger(0))
+				require.NoError(t, b.conn.Close())
+			},
+			wantErr: true,
 		},
 	}
-	for name, stop := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			p, c, b := newTestProtocol(t)
-			core, logs := observer.New(zap.WarnLevel)
-			ctx, cancel := context.WithTimeout(cecontext.WithLogger(context.Background(), zap.New(core).Sugar()), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 
-			stop(t, p, c, b)
+			tc.stop(t, p, c, b)
 			for i := 0; i < 2; i++ {
 				_, err := p.Receive(ctx)
 				require.Equal(t, io.EOF, err)
 			}
 			require.NoError(t, ctx.Err(), "Receive returned only after the deadline")
-			require.Equal(t, 1, logs.Len())
+
+			if tc.wantErr {
+				err := p.OpenInbound(ctx)
+				require.Error(t, err)
+				require.False(t, errors.Is(err, io.EOF), "a failure must not look like the end of the stream")
+			} else {
+				require.NoError(t, p.OpenInbound(ctx))
+			}
 		})
 	}
 }
 
-func TestStartReceiverReturnsWhenConnectionCloses(t *testing.T) {
-	p, _, b := newTestProtocol(t)
-	core, logs := observer.New(zap.WarnLevel)
-	ctx, cancel := context.WithCancel(cecontext.WithLogger(context.Background(), zap.New(core).Sugar()))
-	defer cancel()
-	c, err := client.New(p, client.WithPollGoroutines(1))
-	require.NoError(t, err)
-	done := make(chan error, 1)
-	go func() { done <- c.StartReceiver(ctx, func(event.Event) {}) }()
-
-	b.send(performClose, amqpError("amqp:internal-error", "Connection forced: shutdown"))
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		cancel()
-		<-done
-		t.Fatalf("StartReceiver kept running after the connection closed and logged %d warnings", logs.Len())
+func TestStartReceiverReturnsWhenLinkStops(t *testing.T) {
+	tests := map[string]struct {
+		receiverOnly bool
+		stop         func(*testing.T, *Protocol, *fakeBroker, context.CancelFunc)
+		wantErr      string
+	}{
+		"context canceled": {
+			stop: func(_ *testing.T, _ *Protocol, _ *fakeBroker, cancel context.CancelFunc) {
+				cancel()
+			},
+		},
+		"protocol closed": {
+			stop: func(t *testing.T, p *Protocol, _ *fakeBroker, _ context.CancelFunc) {
+				require.NoError(t, p.Close(context.Background()))
+			},
+		},
+		"broker closes the connection": {
+			stop: func(_ *testing.T, _ *Protocol, b *fakeBroker, _ context.CancelFunc) {
+				b.send(performClose, amqpError("amqp:internal-error", "Connection forced: shutdown"))
+			},
+			wantErr: "Connection forced: shutdown",
+		},
+		"broker closes the connection of a receiver used alone": {
+			receiverOnly: true,
+			stop: func(_ *testing.T, _ *Protocol, b *fakeBroker, _ context.CancelFunc) {
+				b.send(performClose, amqpError("amqp:internal-error", "Connection forced: shutdown"))
+			},
+			wantErr: "Connection forced: shutdown",
+		},
 	}
-	require.Equal(t, 1, logs.Len())
-	require.Contains(t, logs.All()[0].Message, "Connection forced: shutdown")
-}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			p, _, b := newTestProtocol(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var proto interface{} = p
+			if tc.receiverOnly {
+				proto = p.Receiver
+			}
+			c, err := client.New(proto, client.WithPollGoroutines(1))
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() { done <- c.StartReceiver(ctx, func(event.Event) {}) }()
 
-func TestStartReceiverReturnsOnCancel(t *testing.T) {
-	p, _, _ := newTestProtocol(t)
-	core, logs := observer.New(zap.WarnLevel)
-	ctx, cancel := context.WithCancel(cecontext.WithLogger(context.Background(), zap.New(core).Sugar()))
-	c, err := client.New(p, client.WithPollGoroutines(1))
-	require.NoError(t, err)
-	done := make(chan error, 1)
-	go func() { done <- c.StartReceiver(ctx, func(event.Event) {}) }()
-
-	cancel()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("StartReceiver kept running after the context was canceled")
+			tc.stop(t, p, b, cancel)
+			select {
+			case err := <-done:
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
+			case <-time.After(5 * time.Second):
+				cancel()
+				<-done
+				t.Fatal("StartReceiver kept running after the link stopped")
+			}
+		})
 	}
-	require.Zero(t, logs.Len())
 }
 
 // newTestProtocol connects a receiver Protocol to a fakeBroker.
