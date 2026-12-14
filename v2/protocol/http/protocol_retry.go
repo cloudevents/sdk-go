@@ -107,9 +107,12 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 		}
 
 		// Never retry sooner than the server asked us to: if the backoff
-		// already covered the requested delay, retry right away.
-		if remaining := retryAfter - time.Since(backoffStart); remaining > 0 {
-			if err = waitFor(ctx, remaining); err != nil {
+		// already covered the requested delay, retry right away. Compare
+		// before subtracting: the delay of a long-expired HTTP-date saturates
+		// to the minimum time.Duration, and subtracting from it would
+		// overflow to a positive duration of ~292 years.
+		if elapsed := time.Since(backoffStart); retryAfter > elapsed {
+			if err = waitFor(ctx, retryAfter-elapsed); err != nil {
 				// do not try again.
 				cecontext.LoggerFrom(ctx).Debugw("retry-after wait interrupted, will not try again", zap.Error(err))
 				return msg, NewRetriesResult(result, retry, start, results)
@@ -150,7 +153,8 @@ func retryAfterFrom(msg binding.Message, now time.Time) time.Duration {
 // parseRetryAfter parses the value of a Retry-After header as defined by
 // RFC 9110, section 10.2.3: either delay-seconds (a non-negative integer) or
 // an HTTP-date. It returns the delay relative to now and whether the value was
-// valid. A date that already passed yields a non-positive delay.
+// valid. A date that already passed yields a non-positive delay, saturating at
+// the minimum time.Duration when the date is very old.
 func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {

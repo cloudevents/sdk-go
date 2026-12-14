@@ -7,6 +7,7 @@ package http
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -292,17 +293,21 @@ func TestParseRetryAfter(t *testing.T) {
 		want      time.Duration
 		wantValid bool
 	}{
-		"empty":              {value: ""},
-		"delay-seconds":      {value: "120", want: 2 * time.Minute, wantValid: true},
-		"zero":               {value: "0", want: 0, wantValid: true},
-		"surrounding space":  {value: " 5 ", want: 5 * time.Second, wantValid: true},
-		"negative":           {value: "-5"},
-		"fractional":         {value: "1.5"},
-		"explicit plus":      {value: "+5"},
-		"garbage":            {value: "soon"},
-		"huge, clamped":      {value: "99999999999999999999999999", want: time.Duration(maxRetryAfterSeconds) * time.Second, wantValid: true},
-		"http-date":          {value: now.Add(30 * time.Second).Format(http.TimeFormat), want: 30 * time.Second, wantValid: true},
-		"http-date in past":  {value: now.Add(-time.Hour).Format(http.TimeFormat), want: -time.Hour, wantValid: true},
+		"empty":             {value: ""},
+		"delay-seconds":     {value: "120", want: 2 * time.Minute, wantValid: true},
+		"zero":              {value: "0", want: 0, wantValid: true},
+		"surrounding space": {value: " 5 ", want: 5 * time.Second, wantValid: true},
+		"negative":          {value: "-5"},
+		"fractional":        {value: "1.5"},
+		"explicit plus":     {value: "+5"},
+		"garbage":           {value: "soon"},
+		"huge, clamped":     {value: "99999999999999999999999999", want: time.Duration(maxRetryAfterSeconds) * time.Second, wantValid: true},
+		"http-date":         {value: now.Add(30 * time.Second).Format(http.TimeFormat), want: 30 * time.Second, wantValid: true},
+		"http-date in past": {value: now.Add(-time.Hour).Format(http.TimeFormat), want: -time.Hour, wantValid: true},
+		// time.Time.Sub saturates, so a date this old yields the minimum
+		// time.Duration: callers must not subtract from it before checking
+		// its sign.
+		"expired http-date":  {value: "Sat, 01 Jan 1600 00:00:00 GMT", want: time.Duration(math.MinInt64), wantValid: true},
 		"malformed date":     {value: "Wed, 21 Oct 2015 07:28 GMT"},
 		"date with timezone": {value: "Wed, 21 Oct 2015 07:28:00 +0100"},
 	}
@@ -392,6 +397,16 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 			wantRequestCount: 2,
 			wantStatusCode:   200,
 		},
+		"expired http-date": {
+			statusCodes: []int{429, 200},
+			// The parsed delay saturates to the minimum time.Duration and
+			// must not be subtracted from, or the retry would wait ~292 years.
+			retryAfter:       func() string { return "Sat, 01 Jan 1600 00:00:00 GMT" },
+			retries:          3,
+			wantMaxElapsed:   noWaitMax,
+			wantRequestCount: 2,
+			wantStatusCode:   200,
+		},
 		"no header": {
 			statusCodes:      []int{429, 200},
 			retryAfter:       func() string { return "" },
@@ -444,6 +459,10 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 			ctx := cecontext.WithTarget(context.Background(), srv.URL)
 			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
 			ctxWithRetries := cecontext.WithRetriesLinearBackoff(ctx, time.Nanosecond, tc.retries)
+			// Bound the wait so that a regression fails fast instead of
+			// hanging until the test binary times out.
+			ctxWithRetries, cancel := context.WithTimeout(ctxWithRetries, waitedMax)
+			defer cancel()
 
 			dummyEvent := newEvent(t, "", nil)
 			dummyMsg := binding.ToMessage(&dummyEvent)
