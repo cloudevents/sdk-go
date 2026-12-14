@@ -91,6 +91,10 @@ func (b *amqpMessageWriter) SetAttribute(attribute spec.Attribute, value interfa
 }
 
 func (b *amqpMessageWriter) SetExtension(name string, value interface{}) error {
+	if value == nil {
+		delete(b.ApplicationProperties, prefix+name)
+		return nil
+	}
 	v, err := safeAMQPPropertiesUnwrap(value)
 	if err != nil {
 		return err
