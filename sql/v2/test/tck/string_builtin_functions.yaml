@@ -159,3 +159,14 @@ tests:
   - name: SUBSTRING (16)
     expression: "SUBSTRING('héllo', 5)"
     result: o
+  - name: SUBSTRING (17)
+    expression: "SUBSTRING('abcdef', 2, -2)"
+    result: ""
+    error: functionEvaluation
+  - name: SUBSTRING (18)
+    expression: "SUBSTRING('abcdef', -1, -1)"
+    result: ""
+    error: functionEvaluation
+  - name: SUBSTRING (19)
+    expression: "SUBSTRING('abcdef', 2, 2147483647)"
+    result: bcdef
