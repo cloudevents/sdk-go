@@ -11,6 +11,7 @@ import (
 	nethttp "net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudevents/sdk-go/v2/protocol/http"
 	"github.com/stretchr/testify/require"
@@ -101,6 +102,36 @@ func TestToEvent_wrapped_unknown(t *testing.T) {
 	got, err := binding.ToEvent(context.Background(), binding.WithFinish(UnknownMessage, func(err error) {}))
 	require.Nil(t, got)
 	require.Equal(t, binding.ErrUnknownEncoding, err)
+}
+
+// customEventMessage wraps an event message without implementing binding.MessageWrapper,
+// so ToEvent cannot unwrap it to reach the event.
+type customEventMessage struct {
+	binding.Message
+}
+
+func TestToEvent_unwrappable_event_message(t *testing.T) {
+	e := FullEvent()
+	inputMessage := customEventMessage{Message: binding.ToMessage(&e)}
+	require.Equal(t, binding.EncodingEvent, inputMessage.ReadEncoding())
+
+	type result struct {
+		got *event.Event
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		got, err := binding.ToEvent(context.Background(), inputMessage)
+		done <- result{got, err}
+	}()
+
+	select {
+	case r := <-done:
+		require.Nil(t, r.got)
+		require.Equal(t, binding.ErrCannotConvertToEvent, r.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ToEvent did not return for an event message it cannot unwrap")
+	}
 }
 
 func TestToEvent_transformers_applied_once(t *testing.T) {
