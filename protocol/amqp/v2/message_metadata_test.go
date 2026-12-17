@@ -73,3 +73,29 @@ func TestWriteMessageSetAttributeKeepsDataContentType(t *testing.T) {
 	require.NotNil(t, out.Properties.ContentType, "content-type was removed")
 	require.Equal(t, "application/json", *out.Properties.ContentType)
 }
+
+// DeleteExtension removes an extension by writing a nil value, and the binary
+// writer contract says a nil value removes the extension (see
+// binding.BinaryWriter.SetExtension). The extension therefore has to be gone
+// from the AMQP application properties instead of failing the write.
+func TestWriteMessageDeletesExtension(t *testing.T) {
+	in := binaryAMQPMessage()
+	in.ApplicationProperties[prefix+"to-delete"] = "value"
+
+	out := &amqp.Message{}
+	err := WriteMessage(context.Background(), NewMessage(in, nil), out, transformer.DeleteExtension("to-delete"))
+	require.NoError(t, err)
+
+	require.NotContains(t, out.ApplicationProperties, prefix+"to-delete")
+}
+
+// DeleteAttribute already works, the nil value deletes the application property.
+func TestWriteMessageDeletesAttribute(t *testing.T) {
+	in := binaryAMQPMessage()
+
+	out := &amqp.Message{}
+	err := WriteMessage(context.Background(), NewMessage(in, nil), out, transformer.DeleteAttribute(spec.Type))
+	require.NoError(t, err)
+
+	require.NotContains(t, out.ApplicationProperties, prefix+"type")
+}
