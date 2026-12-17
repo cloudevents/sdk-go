@@ -1065,6 +1065,38 @@ func TestUnmarshalWithOrdering(t *testing.T) {
 				DataBase64:  true,
 			},
 		},
+		"null datacontentencoding v0.3 with specversion -> datacontentencoding": {
+			body: new(orderedJsonObjectBuilder).Start().
+				Add("specversion", "0.3").
+				Add("datacontentencoding", nil).
+				Add("id", "ABC-123").
+				Add("type", "com.example.test").
+				Add("source", "http://example.com/source").
+				End(),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV03(),
+			},
+		},
+		"null datacontentencoding v0.3 with datacontentencoding -> specversion": {
+			body: new(orderedJsonObjectBuilder).Start().
+				Add("datacontentencoding", nil).
+				Add("specversion", "0.3").
+				Add("id", "ABC-123").
+				Add("type", "com.example.test").
+				Add("source", "http://example.com/source").
+				End(),
+			want: &event.Event{
+				Context: event.EventContextV03{
+					Type:   "com.example.test",
+					Source: *sourceV1,
+					ID:     "ABC-123",
+				}.AsV03(),
+			},
+		},
 		"base64 json encoded data v0.3 with specversion -> datacontenttype -> data -> datacontentencoding": {
 			body: new(orderedJsonObjectBuilder).Start().
 				Add("specversion", "0.3").

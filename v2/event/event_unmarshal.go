@@ -165,7 +165,8 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 						return err
 					}
 				}
-				if datacontentencoding != nil {
+				// A null value leaves the attribute unset.
+				if datacontentencoding != nil && datacontentencoding.ValueType() != jsoniter.NilValue {
 					con.DataContentEncoding, err = toStrPtr(datacontentencoding)
 					if err != nil {
 						return err
@@ -257,6 +258,11 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 		if checkFlag(state, specVersionV03Flag) && key == "datacontentencoding" {
 			if checkFlag(state, dataBase64Flag) {
 				return ValidationError{"datacontentencoding": errors.New("datacontentencoding was specified twice")}
+			}
+
+			// A null value leaves the attribute unset.
+			if iterator.ReadNil() {
+				continue
 			}
 
 			dce := iterator.ReadString()
