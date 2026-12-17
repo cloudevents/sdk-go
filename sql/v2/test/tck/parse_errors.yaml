@@ -3,3 +3,24 @@ tests:
   - name: No closed parenthesis
     expression: ABC(
     error: parse
+  - name: Missing operand of NOT
+    expression: NOT
+    error: parse
+  - name: Missing right operand of a comparison
+    expression: id =
+    error: parse
+  - name: Missing right operand of AND
+    expression: true AND
+    error: parse
+  - name: Unclosed IN set
+    expression: "'a' IN (1,"
+    error: parse
+  - name: Unclosed string after minus
+    expression: "-\"0"
+    error: parse
+  - name: Unknown character
+    expression: "id = 'abc' # OR true"
+    error: parse
+  - name: Unknown operator
+    expression: "id ~= 'abc'"
+    error: parse
