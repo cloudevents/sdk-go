@@ -164,6 +164,10 @@ var SubstringWithLengthFunction function = function{
 		pos := int(i[1].(int32))
 		length := int(i[2].(int32))
 
+		if length < 0 {
+			return "", sqlerrors.NewFunctionEvaluationError(fmt.Errorf("SUBSTRING invalid len argument: %d", length))
+		}
+
 		if pos == 0 {
 			return "", nil
 		}
@@ -180,7 +184,7 @@ var SubstringWithLengthFunction function = function{
 		}
 
 		var end int
-		if beginning+length > len(str) {
+		if length > len(str)-beginning {
 			end = len(str)
 		} else {
 			end = beginning + length
