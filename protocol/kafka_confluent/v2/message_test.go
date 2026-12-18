@@ -15,6 +15,8 @@ import (
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/binding/format"
+	"github.com/cloudevents/sdk-go/v2/binding/spec"
+	"github.com/cloudevents/sdk-go/v2/binding/transformer"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -128,4 +130,74 @@ func mapToKafkaHeaders(m map[string]string) []kafka.Header {
 		i++
 	}
 	return res
+}
+
+// binaryMessageWithoutTime is a binary message which carries the required
+// attributes but no time, so that a transformer has to add one.
+func binaryMessageWithoutTime() *kafka.Message {
+	return &kafka.Message{
+		TopicPartition: topicPartition,
+		Value:          []byte("hello world!"),
+		Headers: mapToKafkaHeaders(map[string]string{
+			"ce_type":        testEvent.Type(),
+			"ce_source":      testEvent.Source(),
+			"ce_id":          testEvent.ID(),
+			"ce_specversion": "1.0",
+		}),
+	}
+}
+
+func headerValue(msg *kafka.Message, key string) (string, bool) {
+	for _, h := range msg.Headers {
+		if h.Key == key {
+			return string(h.Value), true
+		}
+	}
+	return "", false
+}
+
+// TestGetAttributeAbsent checks that reading an attribute the message does not
+// carry reports no value. The transformers test the value against nil, so a
+// typed nil held in the interface reads as a value which is present.
+func TestGetAttributeAbsent(t *testing.T) {
+	m := NewMessage(binaryMessageWithoutTime())
+
+	attr, value := m.GetAttribute(spec.Time)
+	require.NotNil(t, attr)
+	require.True(t, value == nil, "expected no value for the absent time attribute, got %#v", value)
+	require.True(t, m.GetExtension("nosuchextension") == nil, "expected no value for an absent extension")
+}
+
+// TestGetAttributePresent checks that a present attribute reads back as the
+// string its header holds, which is what ReadBinary already passes on.
+func TestGetAttributePresent(t *testing.T) {
+	m := NewMessage(binaryConsumerMessage)
+
+	_, value := m.GetAttribute(spec.Type)
+	require.Equal(t, testEvent.Type(), value)
+	require.Equal(t, testTopic, m.GetExtension(KafkaTopicKey))
+}
+
+// TestWriteProducerMessageAddTimeNow checks that AddTimeNow fills in the time
+// of a message which does not carry one, through WriteProducerMessage.
+func TestWriteProducerMessageAddTimeNow(t *testing.T) {
+	out := &kafka.Message{TopicPartition: topicPartition}
+	err := WriteProducerMessage(ctx, NewMessage(binaryMessageWithoutTime()), out, transformer.AddTimeNow)
+	require.NoError(t, err)
+
+	value, ok := headerValue(out, "ce_time")
+	require.True(t, ok, "expected AddTimeNow to add a time, headers: %v", out.Headers)
+	require.NotEmpty(t, value)
+}
+
+// TestWriteProducerMessageSameVersion checks that converting a message to the
+// spec version it already declares leaves its attributes as they were.
+func TestWriteProducerMessageSameVersion(t *testing.T) {
+	out := &kafka.Message{TopicPartition: topicPartition}
+	err := WriteProducerMessage(ctx, NewMessage(binaryConsumerMessage), out, transformer.Version(spec.V1))
+	require.NoError(t, err)
+
+	value, ok := headerValue(out, "ce_type")
+	require.True(t, ok, "expected the type attribute to survive, headers: %v", out.Headers)
+	require.Equal(t, testEvent.Type(), value)
 }
