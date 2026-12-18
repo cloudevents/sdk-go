@@ -49,6 +49,12 @@ func GetAttribute(event cloudevents.Event, attributeName string) interface{} {
 		return val.(time.Time).Format(time.RFC3339Nano)
 	case []byte:
 		return types.FormatBinary(val.([]byte))
+	case types.URI:
+		u := val.(types.URI)
+		return u.String()
+	case types.URIRef:
+		u := val.(types.URIRef)
+		return u.String()
 	}
 	return fmt.Sprintf("%v", val)
 }
