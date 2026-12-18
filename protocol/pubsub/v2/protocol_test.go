@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"cloud.google.com/go/pubsub/v2"
 	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
@@ -41,6 +42,16 @@ func (pc *testPubsubClient) NewWithAttributesInterceptor(ctx context.Context, pr
 		"ce-type":             "com.example.FullEvent",
 		"Proxy-Authorization": "YWxhZGRpbjpvcGVuc2VzYW1l",
 	})))
+	if err != nil {
+		return nil, err
+	}
+	pc.conn = conn
+	return pubsub.NewClient(ctx, projectID, option.WithGRPCConn(conn))
+}
+
+func (pc *testPubsubClient) New(ctx context.Context, projectID string) (*pubsub.Client, error) {
+	pc.srv = pstest.NewServer()
+	conn, err := grpc.NewClient(pc.srv.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +126,62 @@ func TestPublishMessageHasCustomAttributes(t *testing.T) {
 		"Proxy-Authorization": "YWxhZGRpbjpvcGVuc2VzYW1l",
 	}), test.FullMessage())
 	require.NoError(err)
+}
+
+func TestNackMessageWhenContextCancelledBeforeDelivery(t *testing.T) {
+	require := require.New(t)
+	ctx := context.Background()
+	pc := &testPubsubClient{}
+	defer pc.Close()
+
+	projectID, topicID, subscriptionID := "test-project", "test-topic", "test-sub"
+	client, err := pc.New(ctx, projectID)
+	require.NoError(err, "create pubsub client")
+	defer client.Close()
+
+	prot, err := New(ctx,
+		WithClient(client),
+		WithProjectID(projectID),
+		WithTopicID(topicID),
+		WithSubscriptionAndTopicID(subscriptionID, topicID),
+		AllowCreateTopic(true),
+		AllowCreateSubscription(true),
+	)
+	require.NoError(err, "create protocol")
+
+	subCtx, cancel := context.WithCancel(ctx)
+	subscriberDone := make(chan error, 1)
+	go func() {
+		subscriberDone <- prot.startSubscriber(subCtx, subscriptionWithTopic{
+			topicID: topicID, subscriptionID: subscriptionID,
+		})
+	}()
+
+	time.Sleep(time.Second)
+	require.NoError(prot.Send(ctx, test.FullMessage()))
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-subscriberDone:
+		require.NoError(err)
+	case <-time.After(time.Second):
+		t.Fatal("subscriber did not stop after context cancellation")
+	}
+
+	restartCtx, restartCancel := context.WithCancel(ctx)
+	defer restartCancel()
+	go func() {
+		_ = prot.startSubscriber(restartCtx, subscriptionWithTopic{
+			topicID: topicID, subscriptionID: subscriptionID,
+		})
+	}()
+
+	receiveCtx, receiveCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer receiveCancel()
+	msg, err := prot.Receive(receiveCtx)
+	require.NoError(err, "message should be redelivered after cancellation")
+	require.NoError(msg.Finish(nil))
 }
 
 func TestPublishMessageHasOrderingKey(t *testing.T) {

@@ -206,6 +206,10 @@ func (t *Protocol) startSubscriber(ctx context.Context, sub subscriptionWithTopi
 		select {
 		case t.incoming <- *m:
 		case <-ctx.Done():
+			// The subscriber is shutting down before the message was handed
+			// off. Nack it so Pub/Sub can redeliver it more quickly instead
+			// of waiting for the acknowledgement deadline.
+			m.Nack()
 		}
 	})
 }
