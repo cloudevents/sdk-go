@@ -150,6 +150,16 @@ func WriteJson(in *Event, writer io.Writer) error {
 			mediaType = strings.TrimSpace(strings.ToLower(contentType[0:i]))
 		}
 
+		// Empty bytes are not a JSON value; encode them without losing their presence.
+		if isJSON(mediaType) && !isBase64 && len(in.DataEncoded) == 0 {
+			isBase64 = true
+			if in.Context.GetSpecVersion() == CloudEventsVersionV03 {
+				stream.WriteObjectField("datacontentencoding")
+				stream.WriteString(Base64)
+				stream.WriteMore()
+			}
+		}
+
 		// If IsJSON and no encoding to base64, we don't need to perform additional steps
 		if isJSON(mediaType) && !isBase64 {
 			stream.WriteObjectField("data")
