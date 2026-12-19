@@ -197,6 +197,11 @@ func (t *Protocol) applyOptions(opts ...Option) error {
 }
 
 func (t *Protocol) Close(ctx context.Context) (err error) {
+	if t.Receiver != nil {
+		t.Receiver.closing.Store(true)
+		// Wake OpenInbound even if no Receive call sees the closed link.
+		defer t.Receiver.stop(nil)
+	}
 	if t.ownedClient {
 		// Closing the client will close at cascade sender and receiver
 		return t.Client.Close()
@@ -224,6 +229,16 @@ func (t *Protocol) Receive(ctx context.Context) (binding.Message, error) {
 	return t.Receiver.Receive(ctx)
 }
 
+// OpenInbound blocks until ctx is done or the receiver link stops. It returns
+// why the link stopped unless ctx is done or the link was closed by Close.
+func (t *Protocol) OpenInbound(ctx context.Context) error {
+	if t.Receiver == nil {
+		return nil
+	}
+	return t.Receiver.OpenInbound(ctx)
+}
+
 var _ protocol.Sender = (*Protocol)(nil)
 var _ protocol.Receiver = (*Protocol)(nil)
 var _ protocol.Closer = (*Protocol)(nil)
+var _ protocol.Opener = (*Protocol)(nil)
