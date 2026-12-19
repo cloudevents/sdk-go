@@ -58,6 +58,12 @@ func TestReceiveReturnsEOFWhenLinkStops(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		"broker closes the connection without an error": {
+			stop: func(_ *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
+				b.send(performClose)
+			},
+			wantErr: true,
+		},
 		"connection dropped": {
 			stop: func(t *testing.T, _ *Protocol, _ *amqp.Client, b *fakeBroker) {
 				require.NoError(t, b.conn.CloseWrite())
@@ -118,6 +124,12 @@ func TestStartReceiverReturnsWhenLinkStops(t *testing.T) {
 			},
 			wantErr: "Connection forced: shutdown",
 		},
+		"broker closes the connection without an error": {
+			stop: func(_ *testing.T, _ *Protocol, b *fakeBroker, _ context.CancelFunc) {
+				b.send(performClose)
+			},
+			wantErr: "amqp: connection closed",
+		},
 		"broker closes the connection of a receiver used alone": {
 			receiverOnly: true,
 			stop: func(_ *testing.T, _ *Protocol, b *fakeBroker, _ context.CancelFunc) {
@@ -154,6 +166,36 @@ func TestStartReceiverReturnsWhenLinkStops(t *testing.T) {
 				t.Fatal("StartReceiver kept running after the link stopped")
 			}
 		})
+	}
+}
+
+func TestOpenInboundReturnsAfterClose(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		t.Run(map[bool]string{false: "client passed in", true: "client owned by the protocol"}[owned], func(t *testing.T) {
+			p, _, _ := newTestProtocol(t)
+			p.ownedClient = owned
+			done := make(chan error, 1)
+			go func() { done <- p.OpenInbound(context.Background()) }()
+
+			require.NoError(t, p.Close(context.Background()))
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("OpenInbound kept waiting after Close")
+			}
+		})
+	}
+}
+
+func TestOpenInboundReturnsNilOnceCanceled(t *testing.T) {
+	r := NewReceiver(nil).(*receiver)
+	r.stop(errors.New("link detached"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Both cases of the select are ready. Repeat so a random pick would show.
+	for i := 0; i < 100; i++ {
+		require.NoError(t, r.OpenInbound(ctx))
 	}
 }
 

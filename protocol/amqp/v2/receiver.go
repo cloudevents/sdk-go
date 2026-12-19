@@ -47,12 +47,16 @@ func (r *receiver) Receive(ctx context.Context) (binding.Message, error) {
 }
 
 // OpenInbound blocks until ctx is done or the link stops. It returns why the
-// link stopped unless the link was closed by Protocol.Close.
+// link stopped unless ctx is done or the link was closed by Protocol.Close.
 func (r *receiver) OpenInbound(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
 		return nil
 	case <-r.stopped:
+		if ctx.Err() != nil {
+			// Both were ready. A canceled context is a normal shutdown.
+			return nil
+		}
 		return r.stopErr
 	}
 }
