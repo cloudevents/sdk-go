@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,6 +119,13 @@ func TestStartReceiverReturnsWhenLinkStops(t *testing.T) {
 				require.NoError(t, p.Close(context.Background()))
 			},
 		},
+		"protocol closed without an answer to the detach": {
+			stop: func(_ *testing.T, p *Protocol, b *fakeBroker, _ context.CancelFunc) {
+				b.ignoreDetach.Store(true)
+				// Close blocks until the test closes the connection.
+				go func() { _ = p.Close(context.Background()) }()
+			},
+		},
 		"broker closes the connection": {
 			stop: func(_ *testing.T, _ *Protocol, b *fakeBroker, _ context.CancelFunc) {
 				b.send(performClose, amqpError("amqp:internal-error", "Connection forced: shutdown"))
@@ -199,8 +207,30 @@ func TestOpenInboundReturnsNilOnceCanceled(t *testing.T) {
 	}
 }
 
+func TestCloseDetachesReceiverWhenSenderCloseFails(t *testing.T) {
+	c, s, b := newTestSession(t)
+	p, err := NewProtocolFromClient(c, s, "test",
+		WithSenderLinkOption(amqp.LinkName("out")), WithReceiverLinkOption(amqp.LinkName("in")))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// The sender's Close returns ctx.Err() before the broker answers.
+	require.ErrorIs(t, p.Close(ctx), context.Canceled)
+	require.Eventually(t, func() bool { return b.wasDetached("in") }, 2*time.Second, 10*time.Millisecond,
+		"the receiver link was not detached")
+}
+
 // newTestProtocol connects a receiver Protocol to a fakeBroker.
 func newTestProtocol(t *testing.T) (*Protocol, *amqp.Client, *fakeBroker) {
+	c, s, b := newTestSession(t)
+	p, err := NewReceiverProtocolFromClient(c, s, "test", WithReceiverLinkOption(amqp.LinkName("test")))
+	require.NoError(t, err)
+	return p, c, b
+}
+
+// newTestSession opens a session on a connection to a fakeBroker.
+func newTestSession(t *testing.T) (*amqp.Client, *amqp.Session, *fakeBroker) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -211,7 +241,7 @@ func newTestProtocol(t *testing.T) (*Protocol, *amqp.Client, *fakeBroker) {
 			close(accepted)
 			return
 		}
-		b := &fakeBroker{conn: conn.(*net.TCPConn)}
+		b := &fakeBroker{conn: conn.(*net.TCPConn), links: map[string]string{}}
 		accepted <- b
 		b.serve()
 	}()
@@ -226,9 +256,7 @@ func newTestProtocol(t *testing.T) (*Protocol, *amqp.Client, *fakeBroker) {
 	t.Cleanup(func() { _ = b.conn.Close() })
 	s, err := c.NewSession()
 	require.NoError(t, err)
-	p, err := NewReceiverProtocolFromClient(c, s, "test", WithReceiverLinkOption(amqp.LinkName("test")))
-	require.NoError(t, err)
-	return p, c, b
+	return c, s, b
 }
 
 // AMQP 1.0 descriptor codes used by fakeBroker.
@@ -241,6 +269,7 @@ const (
 	performClose  = 0x18
 	errorCode     = 0x1d
 	sourceCode    = 0x28
+	targetCode    = 0x29
 )
 
 var (
@@ -250,10 +279,26 @@ var (
 )
 
 // fakeBroker is the broker side of an AMQP 1.0 connection. It answers just
-// enough of the protocol for a go-amqp receiver to attach a link named "test".
+// enough of the protocol for go-amqp to attach and detach links.
 type fakeBroker struct {
-	conn *net.TCPConn
-	mu   sync.Mutex
+	conn         *net.TCPConn
+	mu           sync.Mutex
+	ignoreDetach atomic.Bool
+
+	linksMu  sync.Mutex
+	links    map[string]string // link name by encoded handle
+	detached []string          // names of the links the client detached
+}
+
+func (b *fakeBroker) wasDetached(name string) bool {
+	b.linksMu.Lock()
+	defer b.linksMu.Unlock()
+	for _, n := range b.detached {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *fakeBroker) serve() {
@@ -284,11 +329,28 @@ func (b *fakeBroker) serve() {
 			// remote-channel, next-outgoing-id, incoming-window, outgoing-window
 			b.send(performBegin, []byte{0x60, 0, 0}, amqpUint(0), amqpUint(100), amqpUint(100))
 		case performAttach:
-			// name, handle, role sender, snd-settle-mode, rcv-settle-mode, source
-			b.send(performAttach, amqpString("test"), amqpUint(0), amqpFalse, amqpNull, amqpNull, described(sourceCode, amqpString("test")))
+			f := fields(body, 3) // name, handle, role
+			b.linksMu.Lock()
+			b.links[string(f[1])] = string(f[0][2:])
+			b.linksMu.Unlock()
+			if f[2][0] == amqpTrue[0] {
+				// The client receives. Answer with
+				// name, handle, role sender, snd-settle-mode, rcv-settle-mode, source
+				b.send(performAttach, f[0], f[1], amqpFalse, amqpNull, amqpNull, described(sourceCode, amqpString("test")))
+			} else {
+				// The client sends. Answer with
+				// name, handle, role receiver, snd-settle-mode, rcv-settle-mode, source, target
+				b.send(performAttach, f[0], f[1], amqpTrue, amqpNull, amqpNull, amqpNull, described(targetCode, amqpString("test")))
+			}
 		case performDetach:
-			// handle, closed
-			b.send(performDetach, amqpUint(0), amqpTrue)
+			handle := fields(body, 1)[0]
+			b.linksMu.Lock()
+			b.detached = append(b.detached, b.links[string(handle)])
+			b.linksMu.Unlock()
+			if !b.ignoreDetach.Load() {
+				// handle, closed
+				b.send(performDetach, handle, amqpTrue)
+			}
 		}
 	}
 }
@@ -305,6 +367,35 @@ func (b *fakeBroker) write(p []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, _ = b.conn.Write(p)
+}
+
+// fields returns the first n encoded fields of a performative. It reads only
+// the types go-amqp uses for the name, handle and role.
+func fields(body []byte, n int) [][]byte {
+	rest := body[3:] // descriptor
+	switch rest[0] {
+	case 0xc0: // list8: size, count
+		rest = rest[3:]
+	case 0xd0: // list32: size, count
+		rest = rest[9:]
+	}
+	var out [][]byte
+	for len(out) < n {
+		size := 1 // null, true, false, uint0
+		switch rest[0] {
+		case 0x52: // smalluint
+			size = 2
+		case 0x70: // uint
+			size = 5
+		case 0xa1: // str8
+			size = 2 + int(rest[1])
+		case 0xb1: // str32
+			size = 5 + int(binary.BigEndian.Uint32(rest[1:5]))
+		}
+		out = append(out, rest[:size])
+		rest = rest[size:]
+	}
+	return out
 }
 
 // described encodes an AMQP described list.

@@ -25,11 +25,21 @@ type receiver struct {
 
 	closing  atomic.Bool // set by Protocol.Close
 	stopOnce sync.Once
-	stopped  chan struct{} // closed once the link has stopped
-	stopErr  error         // why the link stopped, nil after Protocol.Close
+	stopped  context.Context    // done once the link has stopped
+	markStop context.CancelFunc // ends stopped
+	stopErr  error              // why the link stopped, nil after Protocol.Close
 }
 
 func (r *receiver) Receive(ctx context.Context) (binding.Message, error) {
+	if r.stopped.Err() != nil {
+		return nil, io.EOF
+	}
+	// Stop waiting once the receiver stops, even if the link stays open, for
+	// example when Protocol.Close gets no answer to its detach.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(r.stopped, cancel)()
+
 	m, err := r.amqp.Receive(ctx)
 	if err != nil {
 		// Apart from the context error, go-amqp returns an error only when the
@@ -52,7 +62,7 @@ func (r *receiver) OpenInbound(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
 		return nil
-	case <-r.stopped:
+	case <-r.stopped.Done():
 		if ctx.Err() != nil {
 			// Both were ready. A canceled context is a normal shutdown.
 			return nil
@@ -71,13 +81,15 @@ func (r *receiver) stop(err error) {
 			}
 			r.stopErr = fmt.Errorf("amqp receiver link stopped: %w", err)
 		}
-		close(r.stopped)
+		r.markStop()
 	})
 }
 
 // NewReceiver create a new Receiver which wraps an amqp.Receiver in a binding.Receiver
 func NewReceiver(amqp *amqp.Receiver) protocol.Receiver {
-	return &receiver{amqp: amqp, stopped: make(chan struct{})}
+	r := &receiver{amqp: amqp}
+	r.stopped, r.markStop = context.WithCancel(context.Background())
+	return r
 }
 
 var _ protocol.Opener = (*receiver)(nil)

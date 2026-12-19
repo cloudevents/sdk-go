@@ -196,29 +196,28 @@ func (t *Protocol) applyOptions(opts ...Option) error {
 	return nil
 }
 
-func (t *Protocol) Close(ctx context.Context) (err error) {
+func (t *Protocol) Close(ctx context.Context) error {
 	if t.Receiver != nil {
 		t.Receiver.closing.Store(true)
-		// Wake OpenInbound even if no Receive call sees the closed link.
-		defer t.Receiver.stop(nil)
+		// Stop the receiver first so OpenInbound and pending Receive calls
+		// return even if closing the links blocks.
+		t.Receiver.stop(nil)
 	}
 	if t.ownedClient {
 		// Closing the client will close at cascade sender and receiver
 		return t.Client.Close()
-	} else {
-		if t.Sender != nil {
-			if err = t.Sender.amqp.Close(ctx); err != nil {
-				return
-			}
-		}
-
-		if t.Receiver != nil {
-			if err = t.Receiver.amqp.Close(ctx); err != nil {
-				return err
-			}
-		}
-		return
 	}
+	var err error
+	if t.Sender != nil {
+		err = t.Sender.amqp.Close(ctx)
+	}
+	// Close the receiver even if closing the sender failed.
+	if t.Receiver != nil {
+		if rerr := t.Receiver.amqp.Close(ctx); err == nil {
+			err = rerr
+		}
+	}
+	return err
 }
 
 func (t *Protocol) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) error {
