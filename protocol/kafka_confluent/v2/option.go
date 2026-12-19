@@ -149,3 +149,12 @@ func MessageKeyFrom(ctx context.Context) string {
 	}
 	return ""
 }
+
+type partitionKeyMappingKey struct{}
+
+// WithPartitionKeyMapping enables mapping the CloudEvent's partitionkey
+// extension to the Kafka message key. A key set explicitly with WithMessageKey
+// or on the destination message takes precedence.
+func WithPartitionKeyMapping(ctx context.Context) context.Context {
+	return context.WithValue(ctx, partitionKeyMappingKey{}, true)
+}
