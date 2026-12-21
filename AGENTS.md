@@ -58,7 +58,7 @@ Use the Go version that `v2/go.mod` requires. Run a single test from the owning 
 cd v2 && go test -race -run TestName ./event/
 ```
 
-The `hack/` scripts are what CI runs. Each loops over modules, and none of them covers
+The `hack/` scripts are what CI runs. Each covers a different scope, and none of them covers
 everything:
 
 - `hack/build-test.sh` compiles every module except `test/` and `conformance/`. It exits 0 even
@@ -81,8 +81,8 @@ starts Kafka, NATS Streaming, AMQP and MQTT in Docker. Start the other two yours
 Run the suite with `hack/integration-test.sh`, which runs each package serially. Some suites skip,
 rather than fail, when they cannot reach their broker, so check the output for skipped tests.
 
-Changes to `sql/v2` also need `cd test/sql && go test ./...`; no `hack/` script runs that
-module.
+Changes to `sql/v2` also need `cd test/sql && go test ./...`. That module holds the SQL
+regression tests, and no `hack/` script runs it.
 
 Before pushing:
 
@@ -96,8 +96,9 @@ messages, `v2/client/test` for a mock client.
 
 ## Code conventions
 
-- New files start with the license header from `hack/boilerplate/boilerplate.go.txt` (or
-  `boilerplate.sh.txt` for scripts).
+- New Go files and shell scripts start with the license header from
+  `hack/boilerplate/boilerplate.go.txt` or `boilerplate.sh.txt`. Other files, such as Markdown,
+  carry none.
 - Released modules follow semantic versioning (see [RELEASING.md](RELEASING.md)). Propose a
   change to an exported API in an issue before sending the PR, and prefer an additive change,
   such as a new option that keeps the old behaviour as the default.
