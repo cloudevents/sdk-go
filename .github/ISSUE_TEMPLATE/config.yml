@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question about the CloudEvents spec
+    url: https://github.com/cloudevents/spec/issues
+    about: Questions or proposals about the specification itself belong in the spec repository.
+  - name: Chat on CNCF Slack
+    url: https://slack.cncf.io/
+    about: "Ask usage questions in the #cloudeventssdk channel."

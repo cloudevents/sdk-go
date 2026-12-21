@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in the SDK behaves differently from the docs or the CloudEvents spec.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: A minimal program or test that shows the problem.
+      render: go
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where the problem shows up.
+      multiple: true
+      options:
+        - event model / validation
+        - client
+        - binding / message encoding
+        - HTTP
+        - gochan
+        - AMQP
+        - Kafka (sarama)
+        - Kafka (confluent)
+        - MQTT (paho)
+        - NATS
+        - NATS JetStream
+        - NATS Streaming (stan)
+        - Pub/Sub
+        - WebSocket
+        - observability
+        - SQL
+        - protobuf format
+        - other
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Module versions
+      description: From go.mod, for every sdk-go module involved.
+      placeholder: github.com/cloudevents/sdk-go/v2 v2.16.2, github.com/cloudevents/sdk-go/protocol/kafka_sarama/v2 v2.16.2
+    validations:
+      required: true
+  - type: input
+    id: go-version
+    attributes:
+      label: Go version
+      placeholder: go1.26.0 darwin/arm64
+  - type: dropdown
+    id: spec-version
+    attributes:
+      label: CloudEvents spec version
+      options:
+        - "1.0"
+        - "0.3"
+        - not sure
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec reference
+      description: If the SDK disagrees with the spec, link the section it violates.
