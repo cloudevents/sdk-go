@@ -60,8 +60,8 @@ Use the Go version that `v2/go.mod` requires. Run a single test from the owning 
 cd v2 && go test -race -run TestName ./event/
 ```
 
-The `hack/` scripts are what CI runs. Each covers a different scope, and none of them covers
-everything:
+The `hack/` scripts are most of what CI runs. Each covers a different scope, and none of them
+covers everything:
 
 - `hack/build-test.sh` compiles every module except `test/` and `conformance/`. Read its output
   for compile errors.
@@ -84,7 +84,8 @@ Run the suite with `hack/integration-test.sh`, which runs each package serially.
 rather than fail, when they cannot reach their broker, so check the output for skipped tests.
 
 Changes to `sql/v2` also need `cd test/sql && go test ./...`. That module holds the SQL
-regression tests, and no `hack/` script runs it.
+regression tests. No `hack/` script runs it, so CI runs it in a separate step of
+`.github/workflows/go-unit-test.yaml`.
 
 Before pushing:
 
