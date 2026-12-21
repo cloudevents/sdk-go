@@ -34,3 +34,8 @@ jobs:
 
       - name: Test
         run: ./hack/unit-test.sh
+
+      # hack/unit-test.sh skips everything under test/, so the SQL suite runs here.
+      - name: Test SQL
+        working-directory: test/sql
+        run: go test -v -race -timeout 30s ./...

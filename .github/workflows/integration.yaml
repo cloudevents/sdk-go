@@ -86,7 +86,8 @@ jobs:
 
       - name: run jetstream
         run: |
-          docker run --name nats-server -p 4223:4223 -d nats:2.12.0 -js       
+          # The tests dial 4223; NATS listens on 4222 inside the container.
+          docker run --name nats-server -p 4223:4222 -d nats:2.12.0 -js
 
       - name: Test
         run: ./hack/integration-test.sh
