@@ -134,8 +134,8 @@ do
       go get $repoint@$tag
       go mod edit -dropreplace $repoint
     fi
-    go mod tidy
   done
+  go mod tidy
   popd > /dev/null
 
 done
