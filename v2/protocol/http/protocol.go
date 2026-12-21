@@ -102,6 +102,10 @@ type Protocol struct {
 	limiter           RateLimiter
 
 	isRetriableFunc IsRetriable
+
+	// maxRetryAfter is the longest Retry-After delay honored before giving up.
+	// If 0, the limit is derived from the retry params, see retryAfterLimit.
+	maxRetryAfter time.Duration
 }
 
 func New(opts ...Option) (*Protocol, error) {

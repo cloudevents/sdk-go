@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/bits"
 	"net/http"
 	"strconv"
 	"strings"
@@ -97,6 +98,15 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 		// Read Retry-After before backing off, so that an HTTP-date is
 		// measured from the time the response was received.
 		retryAfter := retryAfterFrom(msg, time.Now())
+
+		// A delay longer than the limit is not worth waiting for: retrying
+		// sooner would ignore what the server asked for, so give up instead.
+		if limit := p.retryAfterLimit(params); retryAfter > limit {
+			cecontext.LoggerFrom(ctx).Debugw("retry-after delay exceeds the limit, will not try again",
+				zap.Duration("retryAfter", retryAfter),
+				zap.Duration("limit", limit))
+			return msg, NewRetriesResult(result, retry, start, results)
+		}
 
 		// total tries = retry + 1
 		backoffStart := time.Now()
@@ -187,6 +197,53 @@ func isDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// retryAfterLimit returns the longest Retry-After delay the protocol waits for
+// with the given retry params: the limit set with WithMaxRetryAfter, or by
+// default the longest backoff the params can produce. A negative limit
+// disables the cap, in which case the result is the largest time.Duration.
+func (p *Protocol) retryAfterLimit(params *cecontext.RetryParams) time.Duration {
+	switch {
+	case p.maxRetryAfter < 0:
+		return time.Duration(math.MaxInt64)
+	case p.maxRetryAfter > 0:
+		return p.maxRetryAfter
+	default:
+		return maxBackoff(params)
+	}
+}
+
+// maxBackoff returns the longest backoff params can produce over the tries it
+// allows: the delay of the last try for the constant and linear strategies,
+// and the largest delay of the last try for the exponential ones, whose
+// jittered backoff is random up to that ceiling. Unlike RetryParams.BackoffFor,
+// the result saturates at the largest time.Duration instead of overflowing.
+func maxBackoff(params *cecontext.RetryParams) time.Duration {
+	if params.Period <= 0 || params.MaxTries <= 0 {
+		return 0
+	}
+	switch params.Strategy {
+	case cecontext.BackoffStrategyLinear:
+		return saturatingMul(params.Period, uint64(params.MaxTries))
+	case cecontext.BackoffStrategyExponential, cecontext.BackoffStrategyExponentialWithJitter:
+		if params.MaxTries >= 64 {
+			return time.Duration(math.MaxInt64)
+		}
+		return saturatingMul(params.Period, uint64(1)<<uint(params.MaxTries))
+	default:
+		return params.Period
+	}
+}
+
+// saturatingMul returns a*b for a positive a, saturating at the largest
+// time.Duration instead of overflowing.
+func saturatingMul(a time.Duration, b uint64) time.Duration {
+	hi, lo := bits.Mul64(uint64(a), b)
+	if hi != 0 || lo > math.MaxInt64 {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(lo)
 }
 
 // waitFor blocks for d, or until ctx is done, whichever happens first.

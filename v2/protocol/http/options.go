@@ -329,6 +329,24 @@ func WithIsRetriableFunc(isRetriable IsRetriable) Option {
 	}
 }
 
+// WithMaxRetryAfter sets the longest delay the protocol waits for the
+// Retry-After header of a retriable response before giving up and returning
+// that response. A longer Retry-After is not honored: retrying sooner would
+// ignore what the server asked for.
+//
+// By default (zero value) the limit is the longest backoff the configured
+// retry params can produce. A negative value disables the limit, leaving the
+// wait bounded by the context only.
+func WithMaxRetryAfter(d time.Duration) Option {
+	return func(p *Protocol) error {
+		if p == nil {
+			return fmt.Errorf("http max retry-after option can not set nil protocol")
+		}
+		p.maxRetryAfter = d
+		return nil
+	}
+}
+
 func WithRateLimiter(rl RateLimiter) Option {
 	return func(p *Protocol) error {
 		if p == nil {

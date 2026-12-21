@@ -453,7 +453,10 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(handler))
 			defer srv.Close()
 
-			p, err := New(WithClient(http.Client{Timeout: time.Second}))
+			// The backoff below is negligible, so the default limit derived
+			// from it would stop every retry: this table is about honoring
+			// the header, not about the limit.
+			p, err := New(WithClient(http.Client{Timeout: time.Second}), WithMaxRetryAfter(time.Minute))
 			require.NoError(t, err)
 
 			ctx := cecontext.WithTarget(context.Background(), srv.URL)
@@ -489,6 +492,251 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 	}
 }
 
+func TestRequestWithRetries_retryAfterTooLong(t *testing.T) {
+	const (
+		noWaitMax = 3 * time.Second
+		// Upper bound on giving up, so that a regression fails fast instead
+		// of hanging until the test binary times out.
+		giveUpMax = 30 * time.Second
+	)
+
+	testCases := map[string]struct {
+		statusCode int
+		retryAfter func() string
+		opts       []Option
+	}{
+		"503 with a huge delay-seconds": {
+			statusCode: http.StatusServiceUnavailable,
+			retryAfter: func() string { return "999999999" },
+		},
+		"429 with a huge delay-seconds": {
+			statusCode: http.StatusTooManyRequests,
+			retryAfter: func() string { return "999999999" },
+		},
+		"delay-seconds overflowing time.Duration": {
+			statusCode: http.StatusServiceUnavailable,
+			retryAfter: func() string { return "99999999999999999999999999" },
+		},
+		"http-date far in the future": {
+			statusCode: http.StatusServiceUnavailable,
+			retryAfter: func() string { return time.Now().AddDate(100, 0, 0).UTC().Format(http.TimeFormat) },
+		},
+		"longer than the configured limit": {
+			statusCode: http.StatusServiceUnavailable,
+			retryAfter: func() string { return "60" },
+			opts:       []Option{WithMaxRetryAfter(30 * time.Second)},
+		},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			var requestCount int32
+			handler := func(w http.ResponseWriter, _ *http.Request) {
+				atomic.AddInt32(&requestCount, 1)
+				w.Header().Set("Retry-After", tc.retryAfter())
+				http.Error(w, http.StatusText(tc.statusCode), tc.statusCode)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(handler))
+			defer srv.Close()
+
+			opts := append([]Option{WithClient(http.Client{Timeout: time.Second})}, tc.opts...)
+			p, err := New(opts...)
+			require.NoError(t, err)
+
+			// No deadline on purpose: without the limit, Request would block
+			// for the whole Retry-After delay, about 31 years for "999999999".
+			ctx := cecontext.WithTarget(context.Background(), srv.URL)
+			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
+			ctx = cecontext.WithRetriesLinearBackoff(ctx, 10*time.Millisecond, 3)
+
+			dummyEvent := newEvent(t, "", nil)
+			dummyMsg := binding.ToMessage(&dummyEvent)
+
+			done := make(chan error, 1)
+			start := time.Now()
+			go func() {
+				_, got := p.Request(ctx, dummyMsg)
+				done <- got
+			}()
+
+			var got error
+			select {
+			case got = <-done:
+			case <-time.After(giveUpMax):
+				t.Fatal("Request did not return: the Retry-After delay was not capped")
+			}
+			elapsed := time.Since(start)
+
+			assert.Less(t, elapsed, noWaitMax, "waited for a Retry-After delay longer than the limit")
+			assert.Equal(t, int32(1), atomic.LoadInt32(&requestCount))
+
+			require.Error(t, got)
+			assert.True(t, protocol.IsNACK(got), "expected a NACK, got %v", got)
+			var retries *RetriesResult
+			require.True(t, protocol.ResultAs(got, &retries), "expected a RetriesResult, got %v", got)
+			assert.Equal(t, 0, retries.Retries)
+			res, ok := retries.Result.(*Result)
+			require.True(t, ok, "expected a http Result, got %v", retries.Result)
+			assert.Equal(t, tc.statusCode, res.StatusCode)
+		})
+	}
+}
+
+func TestRequestWithRetries_retryAfterWithinLimit(t *testing.T) {
+	const (
+		noWaitMax = 3 * time.Second
+		waitedMax = 10 * time.Second
+	)
+
+	testCases := map[string]struct {
+		backoff time.Duration
+		opts    []Option
+
+		wantMinElapsed   time.Duration
+		wantRequestCount int
+		wantStatusCode   int
+	}{
+		"default limit, longer than the longest backoff": {
+			// The limit is 3 * 10ms.
+			backoff:          10 * time.Millisecond,
+			wantRequestCount: 1,
+			wantStatusCode:   http.StatusServiceUnavailable,
+		},
+		"default limit, within the longest backoff": {
+			// The limit is 3 * 600ms.
+			backoff:          600 * time.Millisecond,
+			wantMinElapsed:   time.Second,
+			wantRequestCount: 2,
+			wantStatusCode:   http.StatusOK,
+		},
+		"option, exactly at the limit": {
+			backoff:          time.Nanosecond,
+			opts:             []Option{WithMaxRetryAfter(time.Second)},
+			wantMinElapsed:   time.Second,
+			wantRequestCount: 2,
+			wantStatusCode:   http.StatusOK,
+		},
+		"option, limit disabled": {
+			backoff:          time.Nanosecond,
+			opts:             []Option{WithMaxRetryAfter(-1)},
+			wantMinElapsed:   time.Second,
+			wantRequestCount: 2,
+			wantStatusCode:   http.StatusOK,
+		},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			var requestCount int32
+			handler := func(w http.ResponseWriter, _ *http.Request) {
+				if atomic.AddInt32(&requestCount, 1) == 1 {
+					w.Header().Set("Retry-After", "1")
+					http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(handler))
+			defer srv.Close()
+
+			opts := append([]Option{WithClient(http.Client{Timeout: time.Second})}, tc.opts...)
+			p, err := New(opts...)
+			require.NoError(t, err)
+
+			ctx := cecontext.WithTarget(context.Background(), srv.URL)
+			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
+			ctx = cecontext.WithRetriesLinearBackoff(ctx, tc.backoff, 3)
+			// Bound the wait so that a regression fails fast instead of
+			// hanging until the test binary times out.
+			ctx, cancel := context.WithTimeout(ctx, waitedMax)
+			defer cancel()
+
+			dummyEvent := newEvent(t, "", nil)
+			dummyMsg := binding.ToMessage(&dummyEvent)
+
+			start := time.Now()
+			_, got := p.Request(ctx, dummyMsg)
+			elapsed := time.Since(start)
+
+			assert.Equal(t, int32(tc.wantRequestCount), atomic.LoadInt32(&requestCount))
+
+			var retries *RetriesResult
+			require.True(t, protocol.ResultAs(got, &retries), "expected a RetriesResult, got %v", got)
+			res, ok := retries.Result.(*Result)
+			require.True(t, ok, "expected a http Result, got %v", retries.Result)
+			assert.Equal(t, tc.wantStatusCode, res.StatusCode)
+
+			assert.GreaterOrEqual(t, elapsed, tc.wantMinElapsed, "retried before the Retry-After delay elapsed")
+			if tc.wantMinElapsed == 0 {
+				assert.Less(t, elapsed, noWaitMax, "waited longer than expected")
+			} else {
+				assert.Less(t, elapsed, waitedMax, "waited longer than expected")
+			}
+		})
+	}
+}
+
+func TestMaxBackoff(t *testing.T) {
+	const maxDuration = time.Duration(math.MaxInt64)
+
+	testCases := map[string]struct {
+		params cecontext.RetryParams
+		want   time.Duration
+	}{
+		"constant": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyConstant, Period: 10 * time.Millisecond, MaxTries: 3},
+			want:   10 * time.Millisecond,
+		},
+		"linear": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyLinear, Period: 10 * time.Millisecond, MaxTries: 3},
+			want:   30 * time.Millisecond,
+		},
+		"exponential": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyExponential, Period: 10 * time.Millisecond, MaxTries: 3},
+			want:   80 * time.Millisecond,
+		},
+		"exponential with jitter": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyExponentialWithJitter, Period: 10 * time.Millisecond, MaxTries: 3},
+			want:   80 * time.Millisecond,
+		},
+		"none": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyNone, Period: 10 * time.Millisecond, MaxTries: 3},
+			want:   10 * time.Millisecond,
+		},
+		"no tries": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyLinear, Period: 10 * time.Millisecond},
+		},
+		"no period": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyLinear, MaxTries: 3},
+		},
+		"negative period": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyLinear, Period: -time.Second, MaxTries: 3},
+		},
+		"linear overflow": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyLinear, Period: time.Hour, MaxTries: math.MaxInt},
+			want:   maxDuration,
+		},
+		"exponential overflow": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyExponential, Period: time.Second, MaxTries: 63},
+			want:   maxDuration,
+		},
+		"exponential with jitter overflow": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyExponentialWithJitter, Period: time.Second, MaxTries: 1000},
+			want:   maxDuration,
+		},
+		"exponential at the edge": {
+			params: cecontext.RetryParams{Strategy: cecontext.BackoffStrategyExponential, Period: time.Nanosecond, MaxTries: 62},
+			want:   1 << 62,
+		},
+	}
+
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			assert.Equal(t, tc.want, maxBackoff(&tc.params))
+		})
+	}
+}
+
 func TestRequestWithRetries_retryAfterContextCancelled(t *testing.T) {
 	testCases := map[string]struct {
 		retryAfter func() string
@@ -508,7 +756,9 @@ func TestRequestWithRetries_retryAfterContextCancelled(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(handler))
 			defer srv.Close()
 
-			p, err := New(WithClient(http.Client{Timeout: 5 * time.Second}))
+			// The backoff below is negligible, so the default limit derived
+			// from it would stop the retry before the wait even starts.
+			p, err := New(WithClient(http.Client{Timeout: 5 * time.Second}), WithMaxRetryAfter(time.Minute))
 			require.NoError(t, err)
 
 			ctx := cecontext.WithTarget(context.Background(), srv.URL)
