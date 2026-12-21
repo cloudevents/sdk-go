@@ -57,6 +57,8 @@ body:
     attributes:
       label: Go version
       placeholder: go1.26.0 darwin/arm64
+    validations:
+      required: true
   - type: dropdown
     id: spec-version
     attributes:
@@ -65,6 +67,8 @@ body:
         - "1.0"
         - "0.3"
         - not sure
+    validations:
+      required: true
   - type: textarea
     id: spec
     attributes:
