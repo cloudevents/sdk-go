@@ -1,9 +1,17 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-# Run the services needed by the integration test in our local docker install
+# Run the services needed by the integration tests in the local docker install,
+# and wait until each one answers on its port. CI starts them the same way.
+# Starting again replaces any containers a previous run left behind.
 
-if [[ "$1" == "stop" ]]; then
-	docker rm -f kafka nats amqp mqtt
+set -o errexit
+set -o nounset
+set -o pipefail
+
+CONTAINERS=(kafka kafka_confluent nats nats_jetstream amqp mqtt)
+
+docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
+if [[ "${1:-}" == "stop" ]]; then
 	exit 0
 fi
 
@@ -11,8 +19,18 @@ fi
 docker run --name kafka -dti -e ADV_HOST=localhost -p 9091:9091 -p 9092:9092 \
 	lensesio/fast-data-dev
 
+# Kafka for protocol/kafka_confluent, which dials 9192
+docker run --name kafka_confluent -dti -p 9192:9192 \
+	-e KAFKA_ADVERTISED_LISTENERS='PLAINTEXT://localhost:29192,PLAINTEXT_HOST://localhost:9192' \
+	-e KAFKA_CONTROLLER_QUORUM_VOTERS='1@localhost:29193' \
+	-e KAFKA_LISTENERS='PLAINTEXT://localhost:29192,CONTROLLER://localhost:29193,PLAINTEXT_HOST://0.0.0.0:9192' \
+	confluentinc/confluent-local:7.6.0
+
 # NATS
 docker run --name nats -dti -p 4222:4222 nats-streaming:0.22.1
+
+# NATS JetStream: the tests dial 4223; NATS listens on 4222 inside the container.
+docker run --name nats_jetstream -dti -p 4223:4222 nats:2.12.0 -js
 
 # AMQP
 docker run --name amqp -dti -e QDROUTERD_CONFIG_OPTIONS='
@@ -36,3 +54,37 @@ docker run --name amqp -dti -e QDROUTERD_CONFIG_OPTIONS='
 # MQTT
 docker run --name mqtt -dti -p 1883:1883 eclipse-mosquitto:1.6
 
+# answers PORT PAYLOAD: send PAYLOAD (printf escapes) and succeed if one byte comes back.
+# A bare connect is no signal: docker's port proxy accepts before the broker listens.
+answers() {
+	(
+		exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
+		printf "$2" >&3
+		IFS= read -r -t 3 -n 1 _ <&3
+	) 2>/dev/null
+}
+
+# Kafka ApiVersions v0, AMQP 1.0 protocol header, MQTT 3.1.1 CONNECT. NATS speaks first.
+KAFKA_PROBE='\x00\x00\x00\x0a\x00\x12\x00\x00\x00\x00\x00\x01\xff\xff'
+PROBES=(
+	"kafka 9092 $KAFKA_PROBE"
+	"kafka_confluent 9192 $KAFKA_PROBE"
+	"nats 4222 "
+	"nats_jetstream 4223 "
+	"amqp 5672 AMQP\x00\x01\x00\x00"
+	"mqtt 1883 \x10\x0c\x00\x04MQTT\x04\x02\x00\x3c\x00\x00"
+)
+
+deadline=$((SECONDS + 300))
+for probe in "${PROBES[@]}"; do
+	read -r name port payload <<<"$probe" || true
+	until answers "$port" "${payload:-}"; do
+		if ((SECONDS > deadline)); then
+			echo "$name did not answer on port $port; last log lines:" >&2
+			docker logs --tail 50 "$name" >&2 || true
+			exit 1
+		fi
+		sleep 2
+	done
+	echo "$name is up on port $port"
+done
