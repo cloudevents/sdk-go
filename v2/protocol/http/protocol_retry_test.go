@@ -454,8 +454,8 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 			defer srv.Close()
 
 			// The backoff below is negligible, so the default limit derived
-			// from it would stop every retry: this table is about honoring
-			// the header, not about the limit.
+			// from it would not honor the header: this table is about
+			// honoring the header, not about the limit.
 			p, err := New(WithClient(http.Client{Timeout: time.Second}), WithMaxRetryAfter(time.Minute))
 			require.NoError(t, err)
 
@@ -492,38 +492,60 @@ func TestRequestWithRetries_retryAfter(t *testing.T) {
 	}
 }
 
-func TestRequestWithRetries_retryAfterTooLong(t *testing.T) {
+// A Retry-After delay longer than the limit is not honored: the request is
+// retried after the normal backoff, as many times as if the header was absent.
+func TestRequestWithRetries_retryAfterOverLimit(t *testing.T) {
 	const (
 		noWaitMax = 3 * time.Second
-		// Upper bound on giving up, so that a regression fails fast instead
-		// of hanging until the test binary times out.
+		// Upper bound on falling back, so that a regression fails fast
+		// instead of hanging until the test binary times out.
 		giveUpMax = 30 * time.Second
 	)
 
 	testCases := map[string]struct {
 		statusCode int
 		retryAfter func() string
+		backoff    time.Duration
+		retries    int
 		opts       []Option
 	}{
 		"503 with a huge delay-seconds": {
 			statusCode: http.StatusServiceUnavailable,
 			retryAfter: func() string { return "999999999" },
+			backoff:    10 * time.Millisecond,
+			retries:    3,
 		},
 		"429 with a huge delay-seconds": {
 			statusCode: http.StatusTooManyRequests,
 			retryAfter: func() string { return "999999999" },
+			backoff:    10 * time.Millisecond,
+			retries:    3,
 		},
 		"delay-seconds overflowing time.Duration": {
 			statusCode: http.StatusServiceUnavailable,
 			retryAfter: func() string { return "99999999999999999999999999" },
+			backoff:    10 * time.Millisecond,
+			retries:    3,
 		},
 		"http-date far in the future": {
 			statusCode: http.StatusServiceUnavailable,
 			retryAfter: func() string { return time.Now().AddDate(100, 0, 0).UTC().Format(http.TimeFormat) },
+			backoff:    10 * time.Millisecond,
+			retries:    3,
+		},
+		"sub-second backoff with Retry-After: 1": {
+			// The limit is 5 * 100ms, less than the header: the request is
+			// retried five times, as it is without the header.
+			statusCode: http.StatusTooManyRequests,
+			retryAfter: func() string { return "1" },
+			backoff:    100 * time.Millisecond,
+			retries:    5,
 		},
 		"longer than the configured limit": {
 			statusCode: http.StatusServiceUnavailable,
 			retryAfter: func() string { return "60" },
+			backoff:    10 * time.Millisecond,
+			retries:    3,
 			opts:       []Option{WithMaxRetryAfter(30 * time.Second)},
 		},
 	}
@@ -547,7 +569,7 @@ func TestRequestWithRetries_retryAfterTooLong(t *testing.T) {
 			// for the whole Retry-After delay, about 31 years for "999999999".
 			ctx := cecontext.WithTarget(context.Background(), srv.URL)
 			ctx = cecontext.WithLogger(ctx, zaptest.NewLogger(t).Sugar())
-			ctx = cecontext.WithRetriesLinearBackoff(ctx, 10*time.Millisecond, 3)
+			ctx = cecontext.WithRetriesLinearBackoff(ctx, tc.backoff, tc.retries)
 
 			dummyEvent := newEvent(t, "", nil)
 			dummyMsg := binding.ToMessage(&dummyEvent)
@@ -563,18 +585,23 @@ func TestRequestWithRetries_retryAfterTooLong(t *testing.T) {
 			select {
 			case got = <-done:
 			case <-time.After(giveUpMax):
-				t.Fatal("Request did not return: the Retry-After delay was not capped")
+				t.Fatal("Request did not return: it waited for a Retry-After delay longer than the limit")
 			}
 			elapsed := time.Since(start)
 
+			// Linear backoff waits tc.backoff * try on each try, so falling
+			// back to it takes at least the sum of the backoffs, and nothing
+			// of the Retry-After delay on top.
+			wantMinElapsed := tc.backoff * time.Duration(tc.retries*(tc.retries+1)/2)
+			assert.GreaterOrEqual(t, elapsed, wantMinElapsed, "did not fall back to the normal backoff")
 			assert.Less(t, elapsed, noWaitMax, "waited for a Retry-After delay longer than the limit")
-			assert.Equal(t, int32(1), atomic.LoadInt32(&requestCount))
+			assert.Equal(t, int32(tc.retries+1), atomic.LoadInt32(&requestCount))
 
 			require.Error(t, got)
 			assert.True(t, protocol.IsNACK(got), "expected a NACK, got %v", got)
 			var retries *RetriesResult
 			require.True(t, protocol.ResultAs(got, &retries), "expected a RetriesResult, got %v", got)
-			assert.Equal(t, 0, retries.Retries)
+			assert.Equal(t, tc.retries, retries.Retries)
 			res, ok := retries.Result.(*Result)
 			require.True(t, ok, "expected a http Result, got %v", retries.Result)
 			assert.Equal(t, tc.statusCode, res.StatusCode)
@@ -582,7 +609,7 @@ func TestRequestWithRetries_retryAfterTooLong(t *testing.T) {
 	}
 }
 
-func TestRequestWithRetries_retryAfterWithinLimit(t *testing.T) {
+func TestRequestWithRetries_retryAfterLimit(t *testing.T) {
 	const (
 		noWaitMax = 3 * time.Second
 		waitedMax = 10 * time.Second
@@ -597,10 +624,11 @@ func TestRequestWithRetries_retryAfterWithinLimit(t *testing.T) {
 		wantStatusCode   int
 	}{
 		"default limit, longer than the longest backoff": {
-			// The limit is 3 * 10ms.
+			// The limit is 3 * 10ms: the header is over it, so the request is
+			// retried after the normal backoff.
 			backoff:          10 * time.Millisecond,
-			wantRequestCount: 1,
-			wantStatusCode:   http.StatusServiceUnavailable,
+			wantRequestCount: 2,
+			wantStatusCode:   http.StatusOK,
 		},
 		"default limit, within the longest backoff": {
 			// The limit is 3 * 600ms.
@@ -741,8 +769,10 @@ func TestRequestWithRetries_retryAfterContextCancelled(t *testing.T) {
 	testCases := map[string]struct {
 		retryAfter func() string
 	}{
+		// Both delays are within the limit set below, or the header would
+		// not be honored and the wait would never start.
 		"delay-seconds": {retryAfter: func() string { return "60" }},
-		"http-date":     {retryAfter: func() string { return time.Now().Add(time.Hour).UTC().Format(http.TimeFormat) }},
+		"http-date":     {retryAfter: func() string { return time.Now().Add(time.Minute).UTC().Format(http.TimeFormat) }},
 	}
 
 	for n, tc := range testCases {
@@ -757,7 +787,8 @@ func TestRequestWithRetries_retryAfterContextCancelled(t *testing.T) {
 			defer srv.Close()
 
 			// The backoff below is negligible, so the default limit derived
-			// from it would stop the retry before the wait even starts.
+			// from it would not honor the header, and the wait would never
+			// start.
 			p, err := New(WithClient(http.Client{Timeout: 5 * time.Second}), WithMaxRetryAfter(time.Minute))
 			require.NoError(t, err)
 

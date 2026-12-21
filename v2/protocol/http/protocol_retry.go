@@ -99,13 +99,14 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 		// measured from the time the response was received.
 		retryAfter := retryAfterFrom(msg, time.Now())
 
-		// A delay longer than the limit is not worth waiting for: retrying
-		// sooner would ignore what the server asked for, so give up instead.
+		// A delay longer than the limit is not honored: waiting for it could
+		// block for as long as the server asked for, so retry after the normal
+		// backoff alone, as if the response carried no Retry-After header.
 		if limit := p.retryAfterLimit(params); retryAfter > limit {
-			cecontext.LoggerFrom(ctx).Debugw("retry-after delay exceeds the limit, will not try again",
+			cecontext.LoggerFrom(ctx).Debugw("retry-after delay exceeds the limit, falling back to the backoff",
 				zap.Duration("retryAfter", retryAfter),
 				zap.Duration("limit", limit))
-			return msg, NewRetriesResult(result, retry, start, results)
+			retryAfter = 0
 		}
 
 		// total tries = retry + 1
@@ -201,8 +202,9 @@ func isDigits(s string) bool {
 
 // retryAfterLimit returns the longest Retry-After delay the protocol waits for
 // with the given retry params: the limit set with WithMaxRetryAfter, or by
-// default the longest backoff the params can produce. A negative limit
-// disables the cap, in which case the result is the largest time.Duration.
+// default the longest backoff the params can produce. A longer delay is not
+// honored. A negative limit disables the limit, in which case the result is
+// the largest time.Duration.
 func (p *Protocol) retryAfterLimit(params *cecontext.RetryParams) time.Duration {
 	switch {
 	case p.maxRetryAfter < 0:
