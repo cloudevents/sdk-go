@@ -162,7 +162,8 @@ func TestRequestWithRetries_linear(t *testing.T) {
 			delay:       time.Millisecond * 500,
 			statusCodes: []int{200, 200}, // client will time out before first 200
 			retries:     5,
-			respDelay:   []time.Duration{time.Second, 0},
+			// Twice the 1s client timeout, so the first request always times out.
+			respDelay: []time.Duration{2 * time.Second, 0},
 			wantResult: &RetriesResult{
 				Result:   NewResult(200, "%w", protocol.ResultACK),
 				Retries:  1,
