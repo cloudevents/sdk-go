@@ -61,8 +61,8 @@ cd v2 && go test -race -run TestName ./event/
 The `hack/` scripts are what CI runs. Each covers a different scope, and none of them covers
 everything:
 
-- `hack/build-test.sh` compiles every module except `test/` and `conformance/`. It exits 0 even
-  when compilation fails, so read its output for errors rather than trusting the exit status.
+- `hack/build-test.sh` compiles every module except `test/` and `conformance/`. Read its output
+  for compile errors.
 - `hack/unit-test.sh` runs unit tests for the same modules, then runs `go mod tidy` in each.
   Check `git status` afterwards and keep only the `go.mod`/`go.sum` changes your PR needs.
 - `hack/conformance-test.sh` and `hack/observability-test.sh` run the suites in
