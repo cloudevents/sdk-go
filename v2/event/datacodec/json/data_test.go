@@ -53,7 +53,7 @@ func TestCodecDecode(t *testing.T) {
 		},
 		"wrong string": {
 			in:      []byte("a non json string"),
-			want:    "a non json string",
+			want:    new(string),
 			wantErr: `[json] found bytes "a non json string", but failed to unmarshal: invalid character 'a' looking for beginning of value`,
 		},
 		"Bad Quotes": {
@@ -142,8 +142,8 @@ func TestCodecEncode(t *testing.T) {
 	}{
 		"empty": {},
 		"BadMarshal": {
-			in:      BadMarshal{},
-			wantErr: "json: error calling MarshalJSON for type json_test.BadMarshal: BadMashal Error",
+			in:      &BadMarshal{},
+			wantErr: "json: error calling MarshalJSON for type *json_test.BadMarshal: BadMashal Error",
 		},
 		"already encoded object": {
 			in:   []byte(`{"a":"apple","b":"banana"}`),
