@@ -52,6 +52,10 @@ func WriteProducerMessage(ctx context.Context, in binding.Message, kafkaMsg *kaf
 	if kafkaMsg.Key != nil || ctx.Value(partitionKeyMappingKey{}) != true {
 		return nil
 	}
+	if messageKey, ok := ctx.Value(keyForMessageKey).(string); ok {
+		kafkaMsg.Key = []byte(messageKey)
+		return nil
+	}
 
 	// Read the encoded extension so the key reflects any applied transformers
 	// without changing the selected encoding.
