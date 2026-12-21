@@ -15,7 +15,9 @@ transported, linking the spec section that governs it in the PR speeds up review
 - Branch from the latest `upstream/main`. Including the issue number in the branch name keeps
   things organized, for example `486-fix-if-present-validation`.
 - Keep one logical change per PR. Tests in other modules that cover the change, such as an
-  integration suite under `test/integration`, belong in the same PR.
+  integration suite under `test/integration`, belong in the same PR. So do updates to the docs
+  that describe the changed behavior, such as `README.md`, `docs/`, a module's `README.md` or a
+  sample's README.
 
 ## Repository layout
 
