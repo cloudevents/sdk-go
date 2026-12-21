@@ -2,38 +2,51 @@
 
 # Run the services needed by the integration tests in the local docker install,
 # and wait until each one answers on its port. CI starts them the same way.
-# Starting again replaces any containers a previous run left behind.
+# Starting again replaces the containers a previous run left behind.
 
 set -o errexit
 set -o nounset
 set -o pipefail
 
-CONTAINERS=(kafka kafka_confluent nats nats_jetstream amqp mqtt)
+# The label marks containers this script owns, so cleanup never touches a
+# contributor's own broker that happens to share a name.
+PREFIX=cloudevents-sdk-go-
+LABEL=io.cloudevents.sdk-go.integration=true
 
-docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
+owned=$(docker ps -aq --filter "label=$LABEL")
+if [[ -n "$owned" ]]; then
+	# shellcheck disable=SC2086 # one container id per word
+	docker rm -f $owned >/dev/null
+fi
 if [[ "${1:-}" == "stop" ]]; then
 	exit 0
 fi
 
+start() {
+	local name=$1
+	shift
+	docker run --name "$PREFIX$name" --label "$LABEL" -dti "$@"
+}
+
 # Kafka
-docker run --name kafka -dti -e ADV_HOST=localhost -p 9091:9091 -p 9092:9092 \
+start kafka -e ADV_HOST=localhost -p 9091:9091 -p 9092:9092 \
 	lensesio/fast-data-dev
 
 # Kafka for protocol/kafka_confluent, which dials 9192
-docker run --name kafka_confluent -dti -p 9192:9192 \
+start kafka_confluent -p 9192:9192 \
 	-e KAFKA_ADVERTISED_LISTENERS='PLAINTEXT://localhost:29192,PLAINTEXT_HOST://localhost:9192' \
 	-e KAFKA_CONTROLLER_QUORUM_VOTERS='1@localhost:29193' \
 	-e KAFKA_LISTENERS='PLAINTEXT://localhost:29192,CONTROLLER://localhost:29193,PLAINTEXT_HOST://0.0.0.0:9192' \
 	confluentinc/confluent-local:7.6.0
 
 # NATS
-docker run --name nats -dti -p 4222:4222 nats-streaming:0.22.1
+start nats -p 4222:4222 nats-streaming:0.22.1
 
 # NATS JetStream: the tests dial 4223; NATS listens on 4222 inside the container.
-docker run --name nats_jetstream -dti -p 4223:4222 nats:2.12.0 -js
+start nats_jetstream -p 4223:4222 nats:2.12.0 -js
 
 # AMQP
-docker run --name amqp -dti -e QDROUTERD_CONFIG_OPTIONS='
+start amqp -e QDROUTERD_CONFIG_OPTIONS='
   router {
     mode: standalone
     id: ZTg2NDQ0N2Q1YjU1OGE1N2NkNzY4NDFk
@@ -52,7 +65,7 @@ docker run --name amqp -dti -e QDROUTERD_CONFIG_OPTIONS='
   }' -p 5672:5672 scholzj/qpid-dispatch
 
 # MQTT
-docker run --name mqtt -dti -p 1883:1883 eclipse-mosquitto:1.6
+start mqtt -p 1883:1883 eclipse-mosquitto:1.6
 
 # answers PORT PAYLOAD: send PAYLOAD (printf escapes) and succeed if one byte comes back.
 # A bare connect is no signal: docker's port proxy accepts before the broker listens.
@@ -81,7 +94,7 @@ for probe in "${PROBES[@]}"; do
 	until answers "$port" "${payload:-}"; do
 		if ((SECONDS > deadline)); then
 			echo "$name did not answer on port $port; last log lines:" >&2
-			docker logs --tail 50 "$name" >&2 || true
+			docker logs --tail 50 "$PREFIX$name" >&2 || true
 			exit 1
 		fi
 		sleep 2
