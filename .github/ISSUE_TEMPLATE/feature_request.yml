@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose a new capability or an API change.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what in the SDK gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you have in mind. Sketch the API if it adds or changes one.
+    validations:
+      required: true
+  - type: dropdown
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Would this change existing behaviour or break an exported API?
+      options:
+        - additive, no change for existing users
+        - changes default behaviour
+        - breaks an exported API
+        - not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use today, or other designs you considered.
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec reference
+      description: Link the CloudEvents spec or binding section, if the request relates to one.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to open a pull request for this
