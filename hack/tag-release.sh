@@ -16,19 +16,23 @@ if [[ -z "$VERSION" ]]; then
     exit 1
 fi
 
+# Module directories, each ending in its major version.
 # TODO: we could do this dynamically in the future.
 MODULES=(
-  "protocol/amqp"
-  "protocol/stan"
-  "protocol/nats"
-  "protocol/nats_jetstream"
-  "protocol/pubsub"
-  "protocol/kafka_sarama"
-  "protocol/ws"
-  "observability/opencensus"
-  "observability/opentelemetry"
-  "sql"
-  "binding/format/protobuf"
+  "protocol/amqp/v2"
+  "protocol/stan/v2"
+  "protocol/nats/v2"
+  "protocol/nats_jetstream/v2"
+  "protocol/nats_jetstream/v3"
+  "protocol/pubsub/v2"
+  "protocol/kafka_sarama/v2"
+  "protocol/kafka_confluent/v2"
+  "protocol/mqtt_paho/v2"
+  "protocol/ws/v2"
+  "observability/opencensus/v2"
+  "observability/opentelemetry/v2"
+  "sql/v2"
+  "binding/format/protobuf/v2"
 )
 
 REPOINT=(
@@ -41,8 +45,11 @@ REPOINT_SAMPLES=(
   "github.com/cloudevents/sdk-go/protocol/stan/v2"
   "github.com/cloudevents/sdk-go/protocol/nats/v2"
   "github.com/cloudevents/sdk-go/protocol/nats_jetstream/v2"
+  "github.com/cloudevents/sdk-go/protocol/nats_jetstream/v3"
   "github.com/cloudevents/sdk-go/protocol/pubsub/v2"
   "github.com/cloudevents/sdk-go/protocol/kafka_sarama/v2"
+  "github.com/cloudevents/sdk-go/protocol/kafka_confluent/v2"
+  "github.com/cloudevents/sdk-go/protocol/mqtt_paho/v2"
   "github.com/cloudevents/sdk-go/protocol/ws/v2"
   "github.com/cloudevents/sdk-go/observability/opencensus/v2"
   "github.com/cloudevents/sdk-go/observability/opentelemetry/v2"
@@ -81,11 +88,17 @@ do
         # --samples is used to repoint the dep used for samples to the newly released submodules
         --samples)
         SAMPLES=1
-        REPOINT=$REPOINT_SAMPLES
+        REPOINT=("${REPOINT_SAMPLES[@]}")
         shift
         ;;
     esac
 done
+
+# A module path or directory ending in /vN gets version vN.<minor>.<patch> of $VERSION, so modules
+# on another major version (nats_jetstream/v3) are released in lockstep with the rest.
+version_for() {
+  echo "${1##*/}.${VERSION#*.}"
+}
 
 echo --- All Modules ---
 for gomodule in $(find . | grep "go\.mod" | awk '{gsub(/\/go.mod/,""); print $0}' | grep -v "./v2/test" | grep -v "./test")
@@ -116,9 +129,9 @@ do
   for repoint in "${REPOINT[@]}"; do
     if grep -Fq "$repoint" go.mod
     then
-      tag="$VERSION"
+      tag="$(version_for "$repoint")"
       echo "    repointing dep on $repoint@$tag"
-      go get -d $repoint@$tag
+      go get $repoint@$tag
       go mod edit -dropreplace $repoint
     fi
     go mod tidy
@@ -135,12 +148,8 @@ fi
 echo --- Tagging ---
 
 for i in "${MODULES[@]}"; do
-    tag=""
-    if [ "$i" = "" ]; then
-      tag="$VERSION"
-    else
-      tag="$i/$VERSION"
-    fi
+    # Go expects the module directory minus its /vN suffix as the tag prefix.
+    tag="${i%/*}/$(version_for "$i")"
     if [ "$CREATE_TAGS" -eq "1" ]; then
       echo "  tagging with $tag"
       git tag $tag
