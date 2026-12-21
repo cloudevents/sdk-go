@@ -33,5 +33,5 @@ jobs:
         id: go
 
       - name: Build
-        run: ./hack/build-test.sh
+        run: make build
 

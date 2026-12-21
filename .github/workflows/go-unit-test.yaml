@@ -32,10 +32,11 @@ jobs:
           cache-dependency-path: v2/go.sum
         id: go
 
-      - name: Test
-        run: ./hack/unit-test.sh
+      - name: Check go.mod/go.sum are tidy
+        run: make tidy-check
 
-      # hack/unit-test.sh skips everything under test/, so the SQL suite runs here.
+      - name: Test
+        run: make test
+
       - name: Test SQL
-        working-directory: test/sql
-        run: go test -v -race -timeout 30s ./...
+        run: make test-sql

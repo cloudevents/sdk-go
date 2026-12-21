@@ -28,17 +28,4 @@ jobs:
         id: go
 
       - name: Go Format
-        shell: bash
-        run: |
-          gofmt -s -w $(find -type f -name '*.go' -print)
-
-      - name: Verify
-        shell: bash
-        run: |
-          if [[ $(git diff-index --name-only HEAD --) ]]; then
-              echo "Found diffs in:"
-              git diff-index --name-only HEAD --
-              echo "${{ github.repository }} is out of style. Please run go fmt."
-              exit 1
-          fi
-          echo "${{ github.repository }} is formatted correctly."
+        run: make fmt
