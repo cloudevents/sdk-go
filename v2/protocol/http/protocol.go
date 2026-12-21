@@ -124,6 +124,10 @@ func New(opts ...Option) (*Protocol, error) {
 		p.Client.Transport = p.roundTripper
 	}
 
+	if p.Client.CheckRedirect == nil {
+		p.Client.CheckRedirect = checkRedirect
+	}
+
 	if p.ShutdownTimeout == 0 {
 		p.ShutdownTimeout = DefaultShutdownTimeout
 	}
@@ -148,6 +152,21 @@ func New(opts ...Option) (*Protocol, error) {
 	}
 
 	return p, nil
+}
+
+// checkRedirect follows redirects like the net/http default policy, but stops
+// when following one would change the request method. net/http turns a POST
+// into a GET without a body on a 301, 302 or 303, so the event would never be
+// delivered while a 2xx from the new location would look like an ACK. In that
+// case the 3xx response is returned to the caller instead.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) > 0 && req.Method != via[0].Method {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // NewObserved creates an HTTP protocol with trace propagating middleware.
