@@ -365,17 +365,14 @@ type roundTripperTest struct {
 }
 
 func (r *roundTripperTest) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
-	defer func() {
-		r.Lock()
-		r.requestCount++
-		r.Unlock()
-	}()
-
+	// Claim the slot on arrival: a retry can arrive while a timed-out request is still sleeping.
 	r.Lock()
-	code := r.statusCodes[r.requestCount]
+	i := r.requestCount
+	r.requestCount++
+	code := r.statusCodes[i]
 	delay := time.Duration(0)
 	if r.delays != nil {
-		delay = r.delays[r.requestCount]
+		delay = r.delays[i]
 	}
 	r.Unlock()
 
