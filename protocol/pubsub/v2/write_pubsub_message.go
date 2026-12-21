@@ -42,21 +42,15 @@ func (b *pubsubMessagePublisher) SetStructuredEvent(ctx context.Context, f forma
 	if err != nil {
 		return err
 	}
-	if b.Attributes == nil {
-		b.Attributes = make(map[string]string)
-	}
-	b.clearCloudEventAttributes()
+	b.resetCloudEventAttributes()
 	b.Attributes[contentType] = f.MediaType()
 	b.Data = buf.Bytes()
 	return nil
 }
 
 func (b *pubsubMessagePublisher) Start(ctx context.Context) error {
-	if b.Attributes == nil {
-		b.Attributes = make(map[string]string)
-	}
 	// Attributes and data omitted by the next event must not survive reuse.
-	b.clearCloudEventAttributes()
+	b.resetCloudEventAttributes()
 	b.Data = nil
 	return nil
 }
@@ -65,7 +59,12 @@ func (b *pubsubMessagePublisher) End(ctx context.Context) error {
 	return nil
 }
 
-func (b *pubsubMessagePublisher) clearCloudEventAttributes() {
+func (b *pubsubMessagePublisher) resetCloudEventAttributes() {
+	if b.Attributes == nil {
+		b.Attributes = make(map[string]string)
+		return
+	}
+
 	// Preserve custom Pub/Sub attributes while removing metadata from the previous event.
 	for name := range b.Attributes {
 		if strings.HasPrefix(name, prefix) || name == contentType || name == legacyContentType {
