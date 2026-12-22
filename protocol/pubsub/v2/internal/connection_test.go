@@ -734,10 +734,10 @@ func TestPublishReceiveRoundtrip(t *testing.T) {
 		data := fmt.Sprintf("data-%d", i)
 		wantMsgs[data] = data
 
+		wg.Add(1)
 		if _, err := psconn.Publish(ctx, &pubsub.Message{Data: []byte(data)}); err != nil {
 			t.Errorf("failed to publish message: %v", err)
 		}
-		wg.Add(1)
 	}
 
 	wg.Wait()
@@ -801,10 +801,10 @@ func TestPublishReceiveRoundtripWithOrderingKey(t *testing.T) {
 		order := fmt.Sprintf("order-%d", i)
 		wantMsgsOrdering[data] = order
 
+		wg.Add(1)
 		if _, err := psconn.Publish(ctx, &pubsub.Message{Data: []byte(data), OrderingKey: order}); err != nil {
 			t.Errorf("failed to publish message: %v", err)
 		}
-		wg.Add(1)
 	}
 
 	wg.Wait()
