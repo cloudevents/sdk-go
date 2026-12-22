@@ -33,12 +33,6 @@ jobs:
           cache-dependency-path: v2/go.sum
         id: go
 
-      - name: Start brokers
-        run: make integration-services
-
+      # Starts the brokers, runs the suite and stops them.
       - name: Test
         run: make integration
-
-      - name: Stop brokers
-        run: make integration-services-stop
-        if: always()

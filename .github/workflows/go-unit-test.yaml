@@ -37,6 +37,3 @@ jobs:
 
       - name: Test
         run: make test
-
-      - name: Test SQL
-        run: make test-sql

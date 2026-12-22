@@ -28,4 +28,4 @@ jobs:
         id: go
 
       - name: Go Format
-        run: make fmt
+        run: make fmt-check

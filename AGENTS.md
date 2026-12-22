@@ -60,19 +60,24 @@ Use the Go version that `v2/go.mod` requires. Run a single test from the owning 
 cd v2 && go test -race -run TestName ./event/
 ```
 
-Run `make` from the repository root before pushing. It runs the checks CI runs on every PR: a
-go.mod/go.sum tidiness check, build, unit tests, the `test/sql` suite, `gofmt -s` and
-golangci-lint on `v2/`. The `Makefile` lists the targets.
+Run these from the repository root:
 
-- When the tidiness check fails, run `make tidy` and commit only the `go.mod`/`go.sum` changes
-  your PR needs. Dependabot PRs fail it too, because Dependabot tidies only the module it bumps
-  and leaves the modules that `replace` it stale. A maintainer runs `make tidy` and pushes the
-  result to the bot's branch.
-- `make ci` adds the conformance, observability and integration suites. The integration suite
-  needs Docker brokers: start them with `make integration-services` and stop them with
-  `make integration-services-stop`. Some integration suites skip when they cannot reach their
-  broker, so check the output for skipped tests.
-- Run `hack/vuln-check.sh` when you add or upgrade a dependency.
+- `make` before every push. It checks go.mod/go.sum tidiness, formatting and lint, then builds and
+  runs the unit tests, including the `test/sql` suite.
+- `make integration` after changing a protocol. It starts the brokers in Docker, runs
+  `test/integration` and stops them. Some suites skip when they cannot reach their broker, so check
+  the output for skipped tests.
+- `make fmt` when the format check fails.
+- `make tidy` when the tidiness check fails. Commit only the `go.mod`/`go.sum` changes your PR
+  needs. Dependabot PRs fail this check too, because Dependabot tidies only the module it bumps and
+  leaves the modules that `replace` it stale. A maintainer runs `make tidy` and pushes the result to
+  the bot's branch.
+- `hack/vuln-check.sh` when you add or upgrade a dependency.
+
+`make` and `make integration` leave out the conformance and observability suites, which `make ci`
+also runs. To iterate on one protocol, start the brokers with `make integration-services`, run its
+package with `go test -count=1` from `test/integration`, and stop them with
+`make integration-services-stop`.
 
 Use the existing test helpers: `v2/test` for event assertions, `v2/binding/test` for mock
 messages, `v2/client/test` for a mock client.
