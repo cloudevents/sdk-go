@@ -498,3 +498,26 @@ func validateReaderWriterCorrected(t *testing.T, tc ReadWriteTest, got interface
 		t.Errorf("unexpected (-want, +got) = %v", diff)
 	}
 }
+
+func TestEventRW_UnsupportedSpecVersion(t *testing.T) {
+	e := event.New("2.0")
+
+	e.SetID("ABC-123")
+	e.SetType("com.example.test")
+	e.SetSource("https://example.com/source")
+	e.SetSubject("subject")
+	e.SetTime(time.Now())
+	e.SetDataSchema("https://example.com/schema")
+	e.SetDataContentType(event.ApplicationJSON)
+	e.SetDataContentEncoding(event.Base64)
+	e.SetExtension("ext", "value")
+
+	for _, field := range []string{"specversion", "id", "type", "source", "subject", "time", "dataschema", "datacontenttype", "datacontentencoding", "extension:ext"} {
+		if e.FieldErrors[field] == nil {
+			t.Errorf("expected a field error for %q, got none", field)
+		}
+	}
+	if err := e.Validate(); err == nil {
+		t.Error("expected a validation error, got none")
+	}
+}
