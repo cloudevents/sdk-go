@@ -248,15 +248,23 @@ func TestEventReceiverServeHTTP_Unreadable(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		ct, body, wantBody string
-		want               int
+		ct, body, ceTime, wantBody string
+		want                       int
 	}{
-		{cloudevents.ApplicationCloudEventsJSON, `{"specversion":"1.0",`, "", http.StatusBadRequest},
-		{cloudevents.ApplicationCloudEventsJSON, `[]`, "specversion: no specversion\n", http.StatusBadRequest},
-		{"text/plain", `hello`, "", http.StatusUnsupportedMediaType},
+		{cloudevents.ApplicationCloudEventsJSON, `{"specversion":"1.0",`, "", "", http.StatusBadRequest},
+		{cloudevents.ApplicationCloudEventsJSON, `[]`, "", "specversion: no specversion\n", http.StatusBadRequest},
+		{"text/plain", `hello`, "", "", http.StatusUnsupportedMediaType},
+		{cloudevents.ApplicationJSON, `{}`, "yesterday", "", http.StatusBadRequest},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", tc.ct)
+		if tc.ceTime != "" {
+			req.Header.Set("ce-specversion", "1.0")
+			req.Header.Set("ce-id", "1")
+			req.Header.Set("ce-source", "/source")
+			req.Header.Set("ce-type", "type")
+			req.Header.Set("ce-time", tc.ceTime)
+		}
 		rw := httptest.NewRecorder()
 		h.ServeHTTP(rw, req)
 		require.Equal(t, tc.want, rw.Code, tc.body)
