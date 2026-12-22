@@ -111,62 +111,61 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendRedirect(t *testing.T) {
-	testCases := map[string]struct {
-		code    int
-		wantACK bool
-	}{
-		"301": {code: http.StatusMovedPermanently},
-		"302": {code: http.StatusFound},
-		"303": {code: http.StatusSeeOther},
-		"307": {code: http.StatusTemporaryRedirect, wantACK: true},
-		"308": {code: http.StatusPermanentRedirect, wantACK: true},
+	codes := map[int]bool{ // status code -> whether the redirect is followed
+		http.StatusMovedPermanently:  false,
+		http.StatusFound:             false,
+		http.StatusSeeOther:          false,
+		http.StatusTemporaryRedirect: true,
+		http.StatusPermanentRedirect: true,
 	}
-	for n, tc := range testCases {
-		t.Run(n, func(t *testing.T) {
-			var (
-				mu     sync.Mutex
-				method string
-				body   []byte
-			)
-			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				b, _ := io.ReadAll(r.Body)
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodGet} {
+		for code, wantACK := range codes {
+			t.Run(m+"/"+strconv.Itoa(code), func(t *testing.T) {
+				var (
+					mu     sync.Mutex
+					method string
+					body   []byte
+				)
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					mu.Lock()
+					method, body = r.Method, b
+					mu.Unlock()
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer target.Close()
+				first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target.URL, code)
+				}))
+				defer first.Close()
+
+				p, err := New(WithMethod(m))
+				require.NoError(t, err)
+
+				e := event.New()
+				e.SetID("1")
+				e.SetSource("/source")
+				e.SetType("type")
+				require.NoError(t, e.SetData(event.ApplicationJSON, map[string]int{"a": 1}))
+
+				ctx := cecontext.WithTarget(context.Background(), first.URL)
+				res := p.Send(ctx, binding.ToMessage(&e))
+
 				mu.Lock()
-				method, body = r.Method, b
-				mu.Unlock()
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer target.Close()
-			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, target.URL, tc.code)
-			}))
-			defer first.Close()
-
-			p, err := New()
-			require.NoError(t, err)
-
-			e := event.New()
-			e.SetID("1")
-			e.SetSource("/source")
-			e.SetType("type")
-			require.NoError(t, e.SetData(event.ApplicationJSON, map[string]int{"a": 1}))
-
-			ctx := cecontext.WithTarget(context.Background(), first.URL)
-			res := p.Send(ctx, binding.ToMessage(&e))
-
-			mu.Lock()
-			defer mu.Unlock()
-			if !tc.wantACK {
-				require.False(t, protocol.IsACK(res), "event was not delivered but Send returned an ACK")
-				var httpResult *Result
-				require.True(t, protocol.ResultAs(res, &httpResult))
-				assert.Equal(t, tc.code, httpResult.StatusCode)
-				assert.Empty(t, method, "redirect to the target should not be followed")
-				return
-			}
-			require.True(t, protocol.IsACK(res))
-			assert.Equal(t, http.MethodPost, method)
-			assert.Equal(t, `{"a":1}`, string(body))
-		})
+				defer mu.Unlock()
+				if !wantACK {
+					require.False(t, protocol.IsACK(res), "event was not delivered but Send returned an ACK")
+					var httpResult *Result
+					require.True(t, protocol.ResultAs(res, &httpResult))
+					assert.Equal(t, code, httpResult.StatusCode)
+					assert.Empty(t, method, "redirect to the target should not be followed")
+					return
+				}
+				require.True(t, protocol.IsACK(res))
+				assert.Equal(t, m, method)
+				assert.Equal(t, `{"a":1}`, string(body))
+			})
+		}
 	}
 }
 

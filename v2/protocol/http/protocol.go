@@ -154,17 +154,22 @@ func New(opts ...Option) (*Protocol, error) {
 	return p, nil
 }
 
-// checkRedirect follows redirects like the net/http default policy, but stops
-// when following one would change the request method. net/http turns a POST
-// into a GET without a body on a 301, 302 or 303, so the event would never be
-// delivered while a 2xx from the new location would look like an ACK. In that
-// case the 3xx response is returned to the caller instead.
+// checkRedirect follows only 307 and 308 redirects, which keep the request
+// method and body, with the net/http limit of 10 redirects. On a 301, 302 or
+// 303 net/http resends the request without its body (and turns a POST or PUT
+// into a GET), so the event would never be delivered while a 2xx from the new
+// location would look like an ACK. In that case the 3xx response is returned
+// to the caller instead.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if len(via) > 0 && req.Method != via[0].Method {
-		return http.ErrUseLastResponse
+	if req.Response != nil {
+		switch req.Response.StatusCode {
+		case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			return http.ErrUseLastResponse
+		}
 	}
 	return nil
 }
