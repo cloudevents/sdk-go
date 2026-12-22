@@ -169,19 +169,19 @@ func TestNackMessageWhenContextCancelledBeforeDelivery(t *testing.T) {
 		t.Fatal("subscriber did not stop after context cancellation")
 	}
 
-	restartCtx, restartCancel := context.WithCancel(ctx)
-	defer restartCancel()
-	go func() {
-		_ = prot.startSubscriber(restartCtx, subscriptionWithTopic{
-			topicID: topicID, subscriptionID: subscriptionID,
-		})
-	}()
-
-	receiveCtx, receiveCancel := context.WithTimeout(ctx, 2*time.Second)
-	defer receiveCancel()
-	msg, err := prot.Receive(receiveCtx)
-	require.NoError(err, "message should be redelivered after cancellation")
-	require.NoError(msg.Finish(nil))
+	// Check the nack on the server instead of waiting for the redelivery. The
+	// fake server may redeliver to the cancelled stream before it removes that
+	// stream. The message then stays outstanding for a full ack deadline.
+	require.Eventually(func() bool {
+		for _, m := range pc.srv.Messages() {
+			for _, modack := range m.Modacks {
+				if modack.AckDeadline == 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}, time.Second, 10*time.Millisecond, "message should be nacked after cancellation")
 }
 
 func TestPublishMessageHasOrderingKey(t *testing.T) {
