@@ -433,6 +433,8 @@ func (p *Protocol) serveHTTP(rw http.ResponseWriter, req *http.Request, handle f
 					return validationError
 				} else if errors.Is(res, binding.ErrUnknownEncoding) {
 					status = http.StatusUnsupportedMediaType
+				} else if errors.Is(res, binding.ErrCannotConvertToEvent) {
+					status = http.StatusBadRequest
 				} else {
 					status = http.StatusInternalServerError
 				}

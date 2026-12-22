@@ -240,3 +240,26 @@ func TestEventReceiverServeHTTP_ConsumerPairing(t *testing.T) {
 	defer mu.Unlock()
 	require.ElementsMatch(t, []string{"cancelled", "first", "second"}, handled)
 }
+
+func TestEventReceiverServeHTTP_Unreadable(t *testing.T) {
+	p, err := cloudevents.NewHTTP()
+	require.NoError(t, err)
+	h, err := client.NewHTTPReceiveHandler(context.Background(), p, func(cloudevents.Event) {})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		ct, body, wantBody string
+		want               int
+	}{
+		{cloudevents.ApplicationCloudEventsJSON, `{"specversion":"1.0",`, "", http.StatusBadRequest},
+		{cloudevents.ApplicationCloudEventsJSON, `[]`, "specversion: no specversion\n", http.StatusBadRequest},
+		{"text/plain", `hello`, "", http.StatusUnsupportedMediaType},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		require.Equal(t, tc.want, rw.Code, tc.body)
+		require.Equal(t, tc.wantBody, rw.Body.String(), tc.body)
+	}
+}
