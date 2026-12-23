@@ -16,12 +16,13 @@ neither is present. Binary messages are written with ce-datacontenttype and, for
 backward compatibility with existing consumers, Content-Type. Use
 ce-datacontenttype when filtering binary-mode events by data content type.
 
-For structured JSON, the Google Cloud Pub/Sub binding defines the content-type
-attribute as the CloudEvents envelope's media type (for example,
-application/cloudevents+json; charset=utf-8). The datacontenttype property inside
-the JSON describes the event data's media type. The binding permits this property
-to also be included as a ce-datacontenttype Pub/Sub attribute, but that duplication
-is optional in structured mode and cannot be assumed when defining filters.
+In structured mode, the writer sets content-type to the event format's media
+type (application/cloudevents+json for JSON). For compatibility with older
+readers, it preserves an existing Content-Type attribute only if its value
+matches that media type exactly. The datacontenttype property in the JSON
+envelope describes the event data's media type. The Google Cloud Pub/Sub
+binding allows this value to be duplicated in a ce-datacontenttype attribute,
+but filters cannot rely on that attribute being present in structured mode.
 
 When reading messages, content-type determines the encoding. If it is absent,
 legacy Content-Type is used instead. A known CloudEvents event format selects

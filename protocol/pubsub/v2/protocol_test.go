@@ -15,6 +15,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -127,6 +129,45 @@ func TestPublishMessageHasCustomAttributes(t *testing.T) {
 		"Proxy-Authorization": "YWxhZGRpbjpvcGVuc2VzYW1l",
 	}), test.FullMessage())
 	require.NoError(err)
+}
+
+func TestPublishStructuredMessageLegacyContentType(t *testing.T) {
+	ctx := binding.WithForceStructured(context.Background())
+	pc := &testPubsubClient{}
+	client, err := pc.New(ctx, "test-project")
+	require.NoError(t, err)
+	defer pc.Close()
+	defer client.Close()
+
+	prot, err := New(ctx, WithClient(client), WithProjectID("test-project"),
+		WithTopicID("test-topic"), AllowCreateTopic(true))
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		attributes map[string]string
+		keepLegacy bool
+	}{
+		{name: "absent"},
+		{name: "matching", attributes: map[string]string{"Content-Type": event.ApplicationCloudEventsJSON}, keepLegacy: true},
+		{name: "different", attributes: map[string]string{"Content-Type": "application/json"}},
+		{name: "extra parameters", attributes: map[string]string{"Content-Type": "application/cloudevents+json; charset=utf-8"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pc.srv.ClearMessages()
+			require.NoError(t, prot.Send(WithCustomAttributes(ctx, tt.attributes), test.FullMessage()))
+
+			messages := pc.srv.Messages()
+			require.Len(t, messages, 1)
+			attrs := messages[0].Attributes
+			require.Equal(t, event.ApplicationCloudEventsJSON, attrs["content-type"])
+			if tt.keepLegacy {
+				require.Equal(t, event.ApplicationCloudEventsJSON, attrs["Content-Type"])
+			} else {
+				require.NotContains(t, attrs, "Content-Type")
+			}
+		})
+	}
 }
 
 func TestNackMessageWhenContextCancelledBeforeDelivery(t *testing.T) {

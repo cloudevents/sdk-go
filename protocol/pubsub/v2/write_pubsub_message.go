@@ -42,8 +42,16 @@ func (b *pubsubMessagePublisher) SetStructuredEvent(ctx context.Context, f forma
 	if err != nil {
 		return err
 	}
+	mediaType := f.MediaType()
+	// Older readers rely on a matching Content-Type supplied by the caller.
+	legacy, hasLegacy := b.Attributes[legacyContentType]
+	keepLegacyContentType := hasLegacy && legacy == mediaType
+
 	b.resetCloudEventAttributes()
-	b.Attributes[contentType] = f.MediaType()
+	b.Attributes[contentType] = mediaType
+	if keepLegacyContentType {
+		b.Attributes[legacyContentType] = mediaType
+	}
 	b.Data = buf.Bytes()
 	return nil
 }
