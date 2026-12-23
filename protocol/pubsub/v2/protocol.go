@@ -197,7 +197,6 @@ func (t *Protocol) startSubscriber(ctx context.Context, sub subscriptionWithTopi
 	logger.Infof("starting subscriber for Topic %q, Subscription %q", sub.topicID, sub.subscriptionID)
 	conn := t.getOrCreateConnection(ctx, sub.topicID, sub.subscriptionID, sub.filter)
 
-	logger.Info("conn is", conn)
 	if conn == nil {
 		return fmt.Errorf("failed to find connection for Topic: %q, Subscription: %q", sub.topicID, sub.subscriptionID)
 	}
