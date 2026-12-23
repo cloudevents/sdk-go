@@ -8,7 +8,6 @@ package pubsub
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"strings"
 
 	"cloud.google.com/go/pubsub/v2"
@@ -89,31 +88,27 @@ func (m *Message) ReadBinary(ctx context.Context, encoder binding.BinaryWriter) 
 	if m.ReadEncoding() != binding.EncodingBinary {
 		return binding.ErrNotBinary
 	}
-	if _, err = m.binaryDataContentType(m.version.AttributeFromKind(spec.DataContentType)); err != nil {
-		return err
+	dataContentType := m.version.AttributeFromKind(spec.DataContentType)
+	mediaType, hasContentType := m.binaryDataContentType(dataContentType)
+	if hasContentType {
+		if err := encoder.SetAttribute(dataContentType, mediaType); err != nil {
+			return err
+		}
 	}
 
 	for k, v := range m.internal.Attributes {
-		if strings.HasPrefix(k, prefix) {
-			attr := m.version.Attribute(k)
-			if attr != nil {
-				err = encoder.SetAttribute(attr, string(v))
-			} else {
-				err = encoder.SetExtension(strings.TrimPrefix(k, prefix), string(v))
-			}
-		} else if k == contentType || k == legacyContentType {
-			attr := m.version.AttributeFromKind(spec.DataContentType)
-			// Let the prefixed attribute provide the value when present.
-			// content-type was checked for agreement; Content-Type is only a fallback.
-			if _, ok := m.internal.Attributes[prefix+attr.Name()]; ok {
-				continue
-			}
-			if k == legacyContentType {
-				if _, ok := m.internal.Attributes[contentType]; ok {
-					continue
-				}
-			}
-			err = encoder.SetAttribute(attr, string(v))
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		attr := m.version.Attribute(k)
+		switch {
+		case attr == nil:
+			err = encoder.SetExtension(strings.TrimPrefix(k, prefix), v)
+		case attr.Kind() == spec.DataContentType && (hasContentType || v == ""):
+			// Only forward mixed-case names when no exact key supplied a value.
+			continue
+		default:
+			err = encoder.SetAttribute(attr, v)
 		}
 		if err != nil {
 			return err
@@ -131,11 +126,8 @@ func (m *Message) GetAttribute(k spec.Kind) (spec.Attribute, interface{}) {
 	attr := m.version.AttributeFromKind(k)
 	if attr != nil {
 		if k == spec.DataContentType {
-			value, err := m.binaryDataContentType(attr)
-			if err != nil {
-				// There is no unambiguous value; ReadBinary reports the conflict.
-				return attr, nil
-			}
+			// Preserve the empty string returned by the Pub/Sub reader for missing attributes.
+			value, _ := m.binaryDataContentType(attr)
 			return attr, value
 		}
 		return attr, m.internal.Attributes[prefix+attr.Name()]
@@ -143,20 +135,14 @@ func (m *Message) GetAttribute(k spec.Kind) (spec.Attribute, interface{}) {
 	return nil, nil
 }
 
-func (m *Message) binaryDataContentType(attr spec.Attribute) (string, error) {
-	prefixedName := prefix + attr.Name()
-	prefixedValue, hasPrefixedValue := m.internal.Attributes[prefixedName]
-	messageValue, hasMessageValue := m.internal.Attributes[contentType]
-	if hasPrefixedValue && hasMessageValue && prefixedValue != messageValue {
-		return "", fmt.Errorf("pubsub: conflicting %q and %q values: %q != %q", contentType, prefixedName, messageValue, prefixedValue)
+func (m *Message) binaryDataContentType(attr spec.Attribute) (string, bool) {
+	for _, key := range []string{contentType, attr.PrefixedName(), legacyContentType} {
+		if value := m.internal.Attributes[key]; value != "" {
+			return value, true
+		}
 	}
-	if hasMessageValue {
-		return messageValue, nil
-	}
-	if hasPrefixedValue {
-		return prefixedValue, nil
-	}
-	return m.internal.Attributes[legacyContentType], nil
+
+	return "", false
 }
 
 func (m *Message) GetExtension(name string) interface{} {

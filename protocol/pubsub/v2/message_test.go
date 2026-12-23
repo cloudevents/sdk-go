@@ -7,6 +7,7 @@ package pubsub
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -31,6 +32,18 @@ func TestReadBinaryDataContentType(t *testing.T) {
 			want:       "application/json; charset=utf-8",
 		},
 		{
+			name: "legacy attribute takes precedence over mixed-case fallback",
+			attributes: map[string]string{
+				"ce-DataContentType": "text/plain",
+				"Content-Type":       "application/json",
+			},
+			want: "application/json",
+		},
+		{
+			name:       "uppercase prefix is ignored",
+			attributes: map[string]string{"CE-datacontenttype": "text/plain"},
+		},
+		{
 			name:       "legacy attribute",
 			attributes: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 			want:       "application/json; charset=utf-8",
@@ -47,6 +60,40 @@ func TestReadBinaryDataContentType(t *testing.T) {
 				"Content-Type": "text/plain",
 			},
 			want: "application/json; charset=utf-8",
+		},
+		{
+			name: "lowercase content type takes precedence over prefixed value with charset",
+			attributes: map[string]string{
+				"content-type":       "application/json",
+				"ce-datacontenttype": "application/json; charset=utf-8",
+			},
+			want: "application/json",
+		},
+		{
+			name: "lowercase content type takes precedence over prefixed and legacy attributes",
+			attributes: map[string]string{
+				"content-type":       "application/json",
+				"ce-datacontenttype": "text/plain",
+				"Content-Type":       "application/xml",
+			},
+			want: "application/json",
+		},
+		{
+			name: "empty lowercase content type falls back to prefixed attribute",
+			attributes: map[string]string{
+				"content-type":       "",
+				"ce-datacontenttype": "text/plain",
+				"Content-Type":       "application/xml",
+			},
+			want: "text/plain",
+		},
+		{
+			name: "lowercase content type takes precedence over empty prefixed attribute",
+			attributes: map[string]string{
+				"content-type":       "application/json",
+				"ce-datacontenttype": "",
+			},
+			want: "application/json",
 		},
 		{
 			name: "matching lowercase and prefixed attributes",
@@ -82,11 +129,12 @@ func TestReadBinaryDataContentType(t *testing.T) {
 			},
 		},
 		{
-			name: "empty lowercase content type takes precedence over legacy attribute",
+			name: "empty lowercase content type falls back to legacy attribute",
 			attributes: map[string]string{
 				"content-type": "",
 				"Content-Type": "text/plain",
 			},
+			want: "text/plain",
 		},
 		{
 			name: "matching prefixed and legacy attributes",
@@ -105,10 +153,28 @@ func TestReadBinaryDataContentType(t *testing.T) {
 			want: "application/json; charset=utf-8",
 		},
 		{
-			name: "empty prefixed attribute takes precedence over legacy attribute",
+			name: "empty prefixed attribute falls back to legacy attribute",
 			attributes: map[string]string{
 				"ce-datacontenttype": "",
 				"Content-Type":       "text/plain",
+			},
+			want: "text/plain",
+		},
+		{
+			name: "empty lowercase and prefixed attributes fall back to legacy attribute",
+			attributes: map[string]string{
+				"content-type":       "",
+				"ce-datacontenttype": "",
+				"Content-Type":       "text/plain",
+			},
+			want: "text/plain",
+		},
+		{
+			name: "all content type attributes empty",
+			attributes: map[string]string{
+				"content-type":       "",
+				"ce-datacontenttype": "",
+				"Content-Type":       "",
 			},
 		},
 		{
@@ -140,7 +206,17 @@ func TestReadBinaryDataContentType(t *testing.T) {
 					attr, value := msg.GetAttribute(spec.DataContentType)
 					require.Equal(t, spec.DataContentType, attr.Kind())
 					require.Equal(t, tt.want, value)
+					forwarded := &pubsub.Message{}
+					require.NoError(t, WritePubSubMessage(binding.WithForceBinary(context.Background()), msg, forwarded))
+					if tt.want == "" {
+						require.NotContains(t, forwarded.Attributes, "ce-datacontenttype")
+						require.NotContains(t, forwarded.Attributes, "Content-Type")
+					} else {
+						require.Equal(t, tt.want, forwarded.Attributes["ce-datacontenttype"])
+						require.Equal(t, tt.want, forwarded.Attributes["Content-Type"])
+					}
 					got, err := binding.ToEvent(context.Background(), msg)
+					require.NoError(t, msg.Finish(err))
 					require.NoError(t, err)
 					require.Equal(t, tt.want, got.DataContentType())
 					require.Equal(t, data, got.Data())
@@ -150,82 +226,59 @@ func TestReadBinaryDataContentType(t *testing.T) {
 	}
 }
 
-func TestReadBinaryConflictingDataContentTypes(t *testing.T) {
-	tests := []struct {
-		name       string
-		attributes map[string]string
-	}{
-		{
-			name: "conflicting lowercase and prefixed attributes",
-			attributes: map[string]string{
-				"content-type":       "application/json",
-				"ce-datacontenttype": "text/plain",
-			},
-		},
-		{
-			name: "empty lowercase attribute conflicts with prefixed attribute",
-			attributes: map[string]string{
-				"content-type":       "",
-				"ce-datacontenttype": "text/plain",
-			},
-		},
-		{
-			name: "empty prefixed attribute conflicts with lowercase attribute",
-			attributes: map[string]string{
-				"content-type":       "application/json",
-				"ce-datacontenttype": "",
-			},
-		},
-		{
-			name: "legacy attribute does not resolve a conflict",
-			attributes: map[string]string{
-				"content-type":       "application/json",
-				"ce-datacontenttype": "text/plain",
-				"Content-Type":       "application/json",
-			},
-		},
-	}
+func TestReadBinaryMixedCaseDataContentType(t *testing.T) {
 	for _, version := range []string{event.CloudEventsVersionV03, event.CloudEventsVersionV1} {
 		t.Run(version, func(t *testing.T) {
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					attributes := map[string]string{
-						"ce-specversion": version,
-						"ce-id":          "testid",
-						"ce-source":      "/test",
-						"ce-type":        "test.type",
-					}
-					for name, value := range tt.attributes {
-						attributes[name] = value
-					}
-					msg := NewMessage(&pubsub.Message{Attributes: attributes, Data: []byte(`{"hello":"world"}`)})
-					require.Equal(t, binding.EncodingBinary, msg.ReadEncoding())
+			msg := NewMessage(&pubsub.Message{Attributes: map[string]string{
+				"ce-specversion":     version,
+				"ce-id":              "testid",
+				"ce-source":          "/test",
+				"ce-type":            "test.type",
+				"ce-DataContentType": "text/plain",
+			}})
 
-					writer := &pubsubMessagePublisher{Attributes: make(map[string]string)}
-					err := msg.ReadBinary(context.Background(), writer)
-					require.ErrorContains(t, err, `conflicting "content-type" and "ce-datacontenttype"`)
-					require.Empty(t, writer.Attributes)
-					require.Nil(t, writer.Data)
-					attr, value := msg.GetAttribute(spec.DataContentType)
-					require.Equal(t, spec.DataContentType, attr.Kind())
-					require.Nil(t, value)
+			// GetAttribute uses exact keys, while ReadBinary uses the spec's attribute lookup.
+			_, value := msg.GetAttribute(spec.DataContentType)
+			require.Equal(t, "", value)
+			got, err := binding.ToEvent(context.Background(), msg)
+			require.NoError(t, msg.Finish(err))
+			require.NoError(t, err)
+			require.Equal(t, "text/plain", got.DataContentType())
+		})
+	}
+}
 
-					got, conversionErr := binding.ToEvent(context.Background(), msg)
-					require.EqualError(t, conversionErr, err.Error())
-					require.Nil(t, got)
-					for _, encoding := range []binding.Encoding{binding.EncodingBinary, binding.EncodingStructured} {
-						t.Run(encoding.String(), func(t *testing.T) {
-							ctx := binding.WithForceBinary(context.Background())
-							if encoding == binding.EncodingStructured {
-								ctx = binding.WithForceStructured(context.Background())
-							}
-							pm := &pubsub.Message{Attributes: make(map[string]string)}
-							require.EqualError(t, WritePubSubMessage(ctx, msg, pm), err.Error())
-							require.Empty(t, pm.Attributes)
-							require.Nil(t, pm.Data)
-						})
-					}
-				})
+func TestForwardBinaryMessageWithConflictingContentTypes(t *testing.T) {
+	for _, encoding := range []binding.Encoding{binding.EncodingBinary, binding.EncodingStructured} {
+		t.Run(encoding.String(), func(t *testing.T) {
+			msg := NewMessage(&pubsub.Message{
+				Attributes: map[string]string{
+					"ce-specversion":     "1.0",
+					"ce-id":              "testid",
+					"ce-source":          "/test",
+					"ce-type":            "test.type",
+					"content-type":       "application/json",
+					"ce-datacontenttype": "text/plain",
+				},
+				Data: []byte(`{"hello":"world"}`),
+			})
+			ctx := binding.WithForceBinary(context.Background())
+			if encoding == binding.EncodingStructured {
+				ctx = binding.WithForceStructured(context.Background())
+			}
+			pm := &pubsub.Message{}
+			err := WritePubSubMessage(ctx, msg, pm)
+			require.NoError(t, msg.Finish(err))
+			require.NoError(t, err)
+			if encoding == binding.EncodingBinary {
+				require.Equal(t, "application/json", pm.Attributes["ce-datacontenttype"])
+				require.Equal(t, "application/json", pm.Attributes["Content-Type"])
+			} else {
+				require.Equal(t, event.ApplicationCloudEventsJSON, pm.Attributes["content-type"])
+				var forwarded event.Event
+				require.NoError(t, json.Unmarshal(pm.Data, &forwarded))
+				require.Equal(t, "application/json", forwarded.DataContentType())
+				require.JSONEq(t, `{"hello":"world"}`, string(forwarded.Data()))
 			}
 		})
 	}
