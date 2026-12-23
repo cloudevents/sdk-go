@@ -575,3 +575,38 @@ func (m *mockReceiver) Receive(ctx context.Context) (binding.Message, error) {
 		close(m.finished)
 	}), nil
 }
+
+func TestClientRequestWithoutResponseEvent(t *testing.T) {
+	for status, wantACK := range map[int]bool{
+		http.StatusOK:                  true,
+		http.StatusAccepted:            true,
+		http.StatusNoContent:           true,
+		http.StatusNotFound:            false,
+		http.StatusInternalServerError: false,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+
+			c, err := client.NewHTTP(cehttp.WithTarget(srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := event.New()
+			e.SetID("1")
+			e.SetSource("example/uri")
+			e.SetType("example.type")
+
+			_, res := c.Request(context.Background(), e)
+			if protocol.IsACK(res) != wantACK || protocol.IsNACK(res) == wantACK {
+				t.Errorf("Request() = %v, want ACK %t", res, wantACK)
+			}
+			var httpResult *cehttp.Result
+			if !protocol.ResultAs(res, &httpResult) || httpResult.StatusCode != status {
+				t.Errorf("Request() = %v, want status %d", res, status)
+			}
+		})
+	}
+}

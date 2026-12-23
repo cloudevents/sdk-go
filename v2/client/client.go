@@ -182,10 +182,9 @@ func (c *ceClient) Request(ctx context.Context, e event.Event) (*event.Event, pr
 	// try to turn msg into an event, it might not work and that is ok.
 	if rs, rserr := binding.ToEvent(ctx, msg); rserr != nil {
 		cecontext.LoggerFrom(ctx).Debugw("response: failed calling ToEvent", zap.Error(rserr), zap.Any("resp", msg))
-		// If the protocol returns no error, it is an ACK on the request, but we had
-		// issues turning the response into an event, so make an ACK Result and pass
-		// down the ToEvent error as well.
-		err = protocol.NewReceipt(true, "failed to convert response into event: %v\n%w", rserr, err)
+		// The response is not an event. Keep the ACK or NACK of the request
+		// and pass down the ToEvent error as well.
+		err = protocol.NewReceipt(protocol.IsACK(err), "failed to convert response into event: %v\n%w", rserr, err)
 	} else {
 		resp = rs
 	}
