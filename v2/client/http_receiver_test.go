@@ -240,3 +240,34 @@ func TestEventReceiverServeHTTP_ConsumerPairing(t *testing.T) {
 	defer mu.Unlock()
 	require.ElementsMatch(t, []string{"cancelled", "first", "second"}, handled)
 }
+
+func TestEventReceiverServeHTTP_Unreadable(t *testing.T) {
+	p, err := cloudevents.NewHTTP()
+	require.NoError(t, err)
+	h, err := client.NewHTTPReceiveHandler(context.Background(), p, func(cloudevents.Event) {})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		ct, body, ceTime, wantBody string
+		want                       int
+	}{
+		{cloudevents.ApplicationCloudEventsJSON, `{"specversion":"1.0",`, "", "", http.StatusBadRequest},
+		{cloudevents.ApplicationCloudEventsJSON, `[]`, "", "specversion: no specversion\n", http.StatusBadRequest},
+		{"text/plain", `hello`, "", "", http.StatusUnsupportedMediaType},
+		{cloudevents.ApplicationJSON, `{}`, "yesterday", "", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.ct)
+		if tc.ceTime != "" {
+			req.Header.Set("ce-specversion", "1.0")
+			req.Header.Set("ce-id", "1")
+			req.Header.Set("ce-source", "/source")
+			req.Header.Set("ce-type", "type")
+			req.Header.Set("ce-time", tc.ceTime)
+		}
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		require.Equal(t, tc.want, rw.Code, tc.body)
+		require.Equal(t, tc.wantBody, rw.Body.String(), tc.body)
+	}
+}

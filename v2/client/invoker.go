@@ -69,7 +69,7 @@ func (r *receiveInvoker) Invoke(ctx context.Context, m binding.Message, respFn p
 	switch {
 	case eventErr != nil && r.fn.hasEventIn:
 		r.observabilityService.RecordReceivedMalformedEvent(ctx, eventErr)
-		return respFn(ctx, nil, protocol.NewReceipt(r.ackMalformedEvent, "failed to convert Message to Event: %w", eventErr))
+		return respFn(ctx, nil, protocol.NewReceipt(r.ackMalformedEvent, "failed to convert Message to Event: %w", fmt.Errorf("%w: %w", binding.ErrCannotConvertToEvent, eventErr)))
 	case r.fn != nil:
 		// Check if event is valid before invoking the receiver function
 		if e != nil {
