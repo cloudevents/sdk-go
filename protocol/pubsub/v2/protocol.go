@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 
 	"cloud.google.com/go/pubsub/v2"
@@ -110,8 +111,9 @@ func (t *Protocol) Send(ctx context.Context, in binding.Message, transformers ..
 
 	conn := t.getOrCreateConnection(ctx, topic, "", "")
 
+	// The writer modifies attributes, but concurrent sends may share the context.
 	msg := &pubsub.Message{
-		Attributes: AttributesFrom(ctx),
+		Attributes: maps.Clone(AttributesFrom(ctx)),
 	}
 
 	if key, ok := ctx.Value(withOrderingKey{}).(string); ok {
