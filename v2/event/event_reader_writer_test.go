@@ -521,3 +521,25 @@ func TestEventRW_UnsupportedSpecVersion(t *testing.T) {
 		t.Error("expected a validation error, got none")
 	}
 }
+
+func TestSetData_MissingContext(t *testing.T) {
+	testCases := map[string]struct {
+		contentType string
+		obj         interface{}
+	}{
+		"text":   {contentType: event.TextPlain, obj: "hi"},
+		"binary": {contentType: "application/octet-stream", obj: []byte{1}},
+		"json":   {contentType: event.ApplicationJSON, obj: map[string]string{"a": "b"}},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			e := event.New("2.0")
+			if err := e.SetData(tc.contentType, tc.obj); err == nil {
+				t.Error("expected an error, got nil")
+			}
+			if e.DataEncoded != nil {
+				t.Errorf("expected no encoded data, got %q", e.DataEncoded)
+			}
+		})
+	}
+}

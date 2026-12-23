@@ -113,6 +113,16 @@ func (r *receiveInvoker) Invoke(ctx context.Context, m binding.Message, respFn p
 			}
 		}
 
+		// A response event without a Context cannot be written to a message.
+		// Drop it and return an error result instead of crashing in respFn.
+		if resp != nil && resp.Context == nil {
+			cecontext.LoggerFrom(ctx).Error("dropping response event: missing Event.Context")
+			if protocol.IsACK(result) {
+				result = fmt.Errorf("response event has no Context")
+			}
+			resp = nil
+		}
+
 		// because binding.Message is an interface, casting a nil resp
 		// here would make future comparisons to nil false
 		if resp != nil {

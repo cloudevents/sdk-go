@@ -81,3 +81,56 @@ func TestReceiveInvokerReturnsHandlerError(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiveInvokerDropsResponseWithoutContext(t *testing.T) {
+	for name, defaulters := range map[string][]EventDefaulter{
+		"no defaulters":   nil,
+		"with defaulters": {DefaultIDToUUIDIfNotSet, DefaultTimeToNowIfNotSet},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testReceiveInvokerDropsResponseWithoutContext(t, defaulters)
+		})
+	}
+}
+
+func testReceiveInvokerDropsResponseWithoutContext(t *testing.T, defaulters []EventDefaulter) {
+	invoker, err := newReceiveInvoker(func(event.Event) *event.Event {
+		r := event.New("2.0")
+		r.SetID("1")
+		r.SetType("t")
+		r.SetSource("s")
+		return &r
+	}, noopObservabilityService{}, nil, defaulters, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := event.New()
+	e.SetID("1")
+	e.SetSource("example/uri")
+	e.SetType("example.type")
+	m := (*binding.EventMessage)(&e)
+
+	respFnCalled := false
+	var gotResp binding.Message
+	var gotResult protocol.Result
+	respFn := func(_ context.Context, resp binding.Message, res protocol.Result, _ ...binding.Transformer) error {
+		respFnCalled = true
+		gotResp = resp
+		gotResult = res
+		return nil
+	}
+
+	if err := invoker.Invoke(context.Background(), m, respFn); err != nil {
+		t.Errorf("Invoke() returned %v, want nil", err)
+	}
+	if !respFnCalled {
+		t.Fatal("respFn was not called")
+	}
+	if gotResp != nil {
+		t.Errorf("respFn got response %v, want nil", gotResp)
+	}
+	if protocol.IsACK(gotResult) {
+		t.Errorf("respFn got result %v, want an error", gotResult)
+	}
+}
