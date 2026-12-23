@@ -435,6 +435,11 @@ func (p *Protocol) serveHTTP(rw http.ResponseWriter, req *http.Request, handle f
 					status = http.StatusUnsupportedMediaType
 				} else if errors.Is(res, binding.ErrCannotConvertToEvent) {
 					status = http.StatusBadRequest
+					// The body went over the limit of an http.MaxBytesReader.
+					var tooLarge *http.MaxBytesError
+					if errors.As(res, &tooLarge) {
+						status = http.StatusRequestEntityTooLarge
+					}
 				} else {
 					status = http.StatusInternalServerError
 				}
