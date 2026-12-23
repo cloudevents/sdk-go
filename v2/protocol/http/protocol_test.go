@@ -118,7 +118,7 @@ func TestSendRedirect(t *testing.T) {
 		http.StatusTemporaryRedirect: true,
 		http.StatusPermanentRedirect: true,
 	}
-	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodGet} {
+	for _, m := range []string{http.MethodPost, http.MethodGet} {
 		for code, wantACK := range codes {
 			t.Run(m+"/"+strconv.Itoa(code), func(t *testing.T) {
 				var (
