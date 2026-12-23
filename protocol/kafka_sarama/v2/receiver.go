@@ -25,6 +25,9 @@ type msgErr struct {
 type Receiver struct {
 	once     sync.Once
 	incoming chan msgErr
+	// closed is closed by Close. incoming is never closed because
+	// ConsumeClaim runs in sarama goroutines and may still send on it.
+	closed chan struct{}
 }
 
 // NewReceiver creates a Receiver which implements sarama.ConsumerGroupHandler
@@ -33,6 +36,7 @@ type Receiver struct {
 func NewReceiver() *Receiver {
 	return &Receiver{
 		incoming: make(chan msgErr),
+		closed:   make(chan struct{}),
 	}
 }
 
@@ -46,7 +50,7 @@ func (r *Receiver) Cleanup(sarama.ConsumerGroupSession) error {
 
 func (r *Receiver) Close(context.Context) error {
 	r.once.Do(func() {
-		close(r.incoming)
+		close(r.closed)
 	})
 	return nil
 }
@@ -99,13 +103,18 @@ func (r *Receiver) ConsumeClaim(session sarama.ConsumerGroupSession, claim saram
 }
 
 func (r *Receiver) Receive(ctx context.Context) (binding.Message, error) {
+	// Check closed first, a ConsumeClaim may still be waiting to send.
+	select {
+	case <-r.closed:
+		return nil, io.EOF
+	default:
+	}
 	select {
 	case <-ctx.Done():
 		return nil, io.EOF
-	case msgErr, ok := <-r.incoming:
-		if !ok {
-			return nil, io.EOF
-		}
+	case <-r.closed:
+		return nil, io.EOF
+	case msgErr := <-r.incoming:
 		return msgErr.msg, msgErr.err
 	}
 }
@@ -141,6 +150,7 @@ func NewConsumerFromClient(client sarama.Client, groupId string, topic string) *
 	return &Consumer{
 		Receiver: Receiver{
 			incoming: make(chan msgErr),
+			closed:   make(chan struct{}),
 		},
 		client:    client,
 		topic:     topic,
@@ -149,6 +159,9 @@ func NewConsumerFromClient(client sarama.Client, groupId string, topic string) *
 	}
 }
 
+// OpenInbound consumes until ctx is done, the Consumer is closed or an error occurs.
+// It may be called again after it returned. A Receive that uses another ctx keeps
+// waiting in between, it ends with its own ctx or with Close.
 func (c *Consumer) OpenInbound(ctx context.Context) error {
 	c.cgMtx.Lock()
 	defer c.cgMtx.Unlock()
@@ -157,13 +170,20 @@ func (c *Consumer) OpenInbound(ctx context.Context) error {
 		return err
 	}
 
-	errCh := make(chan error)
+	// Only the first error is read, the loop drops the rest.
+	errCh := make(chan error, 1)
 
 	go c.startConsumerGroupLoop(cg, ctx, errCh)
 
 	select {
 	case <-ctx.Done():
 		return cg.Close()
+	case <-c.closed:
+		// Nobody receives any more, leave the group even if the client stays open.
+		if err := cg.Close(); err != nil && err != sarama.ErrClosedClient && err != sarama.ErrClosedConsumerGroup {
+			return err
+		}
+		return nil
 	case err = <-errCh:
 		// We still need to close this thing
 		err2 := cg.Close()
@@ -179,7 +199,13 @@ func (c *Consumer) OpenInbound(ctx context.Context) error {
 }
 
 func (c *Consumer) startConsumerGroupLoop(cg sarama.ConsumerGroup, ctx context.Context, errs chan<- error) {
-	defer c.Receiver.Close(ctx)
+	defer func() {
+		// Only a closed client ends the Receiver for good, otherwise
+		// OpenInbound may be called again on this Consumer.
+		if c.client.Closed() {
+			_ = c.Receiver.Close(ctx)
+		}
+	}()
 	// Need to be wrapped in a for loop
 	// https://godoc.org/github.com/Shopify/sarama#ConsumerGroup
 	for {
@@ -189,7 +215,7 @@ func (c *Consumer) startConsumerGroupLoop(cg sarama.ConsumerGroup, ctx context.C
 		// If context is closed, then consumer group session was closed by the user
 		case <-ctx.Done():
 			if err != nil {
-				errs <- err
+				sendErr(errs, err)
 			}
 			return
 		// Something else happened
@@ -202,13 +228,21 @@ func (c *Consumer) startConsumerGroupLoop(cg sarama.ConsumerGroup, ctx context.C
 			} else {
 				// Another error happened (eg a disconnection to the cluster)
 				// We need to loop again
-				errs <- err
+				sendErr(errs, err)
 			}
 		}
 	}
 }
 
+func sendErr(errs chan<- error, err error) {
+	select {
+	case errs <- err:
+	default:
+	}
+}
+
 func (c *Consumer) Close(ctx context.Context) error {
+	_ = c.Receiver.Close(ctx)
 	if c.ownClient {
 		return c.client.Close()
 	}
