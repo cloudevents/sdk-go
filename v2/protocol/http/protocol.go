@@ -124,6 +124,10 @@ func New(opts ...Option) (*Protocol, error) {
 		p.Client.Transport = p.roundTripper
 	}
 
+	if p.Client.CheckRedirect == nil {
+		p.Client.CheckRedirect = checkRedirect
+	}
+
 	if p.ShutdownTimeout == 0 {
 		p.ShutdownTimeout = DefaultShutdownTimeout
 	}
@@ -148,6 +152,25 @@ func New(opts ...Option) (*Protocol, error) {
 	}
 
 	return p, nil
+}
+
+// checkRedirect follows only 307 and 308 redirects, which keep the request
+// method and body, with the net/http limit of 10 redirects. On a 301, 302 or
+// 303 net/http resends the request without its body (and turns a POST or PUT
+// into a GET), so a 2xx from the new location does not show that the event was
+// delivered. In that case the 3xx response is returned to the caller instead.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.Response != nil {
+		switch req.Response.StatusCode {
+		case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			return http.ErrUseLastResponse
+		}
+	}
+	return nil
 }
 
 // NewObserved creates an HTTP protocol with trace propagating middleware.

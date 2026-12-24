@@ -7,6 +7,7 @@ package http
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,6 +22,8 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/cloudevents/sdk-go/v2/binding"
+	cecontext "github.com/cloudevents/sdk-go/v2/context"
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/protocol"
 )
 
@@ -54,8 +57,11 @@ func TestNew(t *testing.T) {
 				t.Fatalf("Unexpected error: %v", err)
 			}
 
-			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreUnexported(Protocol{})); diff != "" {
+			if diff := cmp.Diff(tc.want, got, cmpopts.IgnoreUnexported(Protocol{}), cmpopts.IgnoreFields(http.Client{}, "CheckRedirect")); diff != "" {
 				t.Errorf("unexpected diff (-want, +got) = %v", diff)
+			}
+			if got != nil && got.Client.CheckRedirect == nil {
+				t.Errorf("expected a redirect policy on the client")
 			}
 		})
 	}
@@ -102,6 +108,77 @@ func TestSend(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSendRedirect(t *testing.T) {
+	codes := map[int]bool{ // status code -> whether the redirect is followed
+		http.StatusMovedPermanently:  false,
+		http.StatusFound:             false,
+		http.StatusSeeOther:          false,
+		http.StatusTemporaryRedirect: true,
+		http.StatusPermanentRedirect: true,
+	}
+	for _, m := range []string{http.MethodPost, http.MethodGet} {
+		for code, wantACK := range codes {
+			t.Run(m+"/"+strconv.Itoa(code), func(t *testing.T) {
+				var (
+					mu     sync.Mutex
+					method string
+					body   []byte
+				)
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					mu.Lock()
+					method, body = r.Method, b
+					mu.Unlock()
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer target.Close()
+				first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target.URL, code)
+				}))
+				defer first.Close()
+
+				p, err := New(WithMethod(m))
+				require.NoError(t, err)
+
+				e := event.New()
+				e.SetID("1")
+				e.SetSource("/source")
+				e.SetType("type")
+				require.NoError(t, e.SetData(event.ApplicationJSON, map[string]int{"a": 1}))
+
+				ctx := cecontext.WithTarget(context.Background(), first.URL)
+				res := p.Send(ctx, binding.ToMessage(&e))
+
+				mu.Lock()
+				defer mu.Unlock()
+				if !wantACK {
+					require.False(t, protocol.IsACK(res), "event was not delivered but Send returned an ACK")
+					var httpResult *Result
+					require.True(t, protocol.ResultAs(res, &httpResult))
+					assert.Equal(t, code, httpResult.StatusCode)
+					assert.Empty(t, method, "redirect to the target should not be followed")
+					return
+				}
+				require.True(t, protocol.IsACK(res))
+				assert.Equal(t, m, method)
+				assert.Equal(t, `{"a":1}`, string(body))
+			})
+		}
+	}
+}
+
+func TestNewKeepsCheckRedirect(t *testing.T) {
+	called := false
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		called = true
+		return nil
+	}}
+	p, err := New(WithClient(client))
+	require.NoError(t, err)
+	require.NoError(t, p.Client.CheckRedirect(nil, nil))
+	assert.True(t, called, "the redirect policy of the client passed to WithClient should be kept")
 }
 
 func TestRequest(t *testing.T) {
