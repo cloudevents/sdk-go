@@ -6,11 +6,16 @@
 package event
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
 
 var _ EventWriter = (*Event)(nil)
+
+// errMissingContext is recorded as a field error when a setter is called on an
+// Event without a Context, for example one created with an unsupported spec version.
+var errMissingContext = errors.New("missing Event.Context")
 
 // SetSpecVersion implements EventWriter.SetSpecVersion
 func (e *Event) SetSpecVersion(v string) {
@@ -37,6 +42,10 @@ func (e *Event) SetSpecVersion(v string) {
 
 // SetType implements EventWriter.SetType
 func (e *Event) SetType(t string) {
+	if e.Context == nil {
+		e.fieldError("type", errMissingContext)
+		return
+	}
 	if err := e.Context.SetType(t); err != nil {
 		e.fieldError("type", err)
 	} else {
@@ -46,6 +55,10 @@ func (e *Event) SetType(t string) {
 
 // SetSource implements EventWriter.SetSource
 func (e *Event) SetSource(s string) {
+	if e.Context == nil {
+		e.fieldError("source", errMissingContext)
+		return
+	}
 	if err := e.Context.SetSource(s); err != nil {
 		e.fieldError("source", err)
 	} else {
@@ -55,6 +68,10 @@ func (e *Event) SetSource(s string) {
 
 // SetSubject implements EventWriter.SetSubject
 func (e *Event) SetSubject(s string) {
+	if e.Context == nil {
+		e.fieldError("subject", errMissingContext)
+		return
+	}
 	if err := e.Context.SetSubject(s); err != nil {
 		e.fieldError("subject", err)
 	} else {
@@ -64,6 +81,10 @@ func (e *Event) SetSubject(s string) {
 
 // SetID implements EventWriter.SetID
 func (e *Event) SetID(id string) {
+	if e.Context == nil {
+		e.fieldError("id", errMissingContext)
+		return
+	}
 	if err := e.Context.SetID(id); err != nil {
 		e.fieldError("id", err)
 	} else {
@@ -73,6 +94,10 @@ func (e *Event) SetID(id string) {
 
 // SetTime implements EventWriter.SetTime
 func (e *Event) SetTime(t time.Time) {
+	if e.Context == nil {
+		e.fieldError("time", errMissingContext)
+		return
+	}
 	if err := e.Context.SetTime(t); err != nil {
 		e.fieldError("time", err)
 	} else {
@@ -82,6 +107,10 @@ func (e *Event) SetTime(t time.Time) {
 
 // SetDataSchema implements EventWriter.SetDataSchema
 func (e *Event) SetDataSchema(s string) {
+	if e.Context == nil {
+		e.fieldError("dataschema", errMissingContext)
+		return
+	}
 	if err := e.Context.SetDataSchema(s); err != nil {
 		e.fieldError("dataschema", err)
 	} else {
@@ -91,6 +120,10 @@ func (e *Event) SetDataSchema(s string) {
 
 // SetDataContentType implements EventWriter.SetDataContentType
 func (e *Event) SetDataContentType(ct string) {
+	if e.Context == nil {
+		e.fieldError("datacontenttype", errMissingContext)
+		return
+	}
 	if err := e.Context.SetDataContentType(ct); err != nil {
 		e.fieldError("datacontenttype", err)
 	} else {
@@ -100,6 +133,10 @@ func (e *Event) SetDataContentType(ct string) {
 
 // SetDataContentEncoding is deprecated. Implements EventWriter.SetDataContentEncoding.
 func (e *Event) SetDataContentEncoding(enc string) {
+	if e.Context == nil {
+		e.fieldError("datacontentencoding", errMissingContext)
+		return
+	}
 	if err := e.Context.DeprecatedSetDataContentEncoding(enc); err != nil {
 		e.fieldError("datacontentencoding", err)
 	} else {
@@ -109,6 +146,10 @@ func (e *Event) SetDataContentEncoding(enc string) {
 
 // SetExtension implements EventWriter.SetExtension
 func (e *Event) SetExtension(name string, obj interface{}) {
+	if e.Context == nil {
+		e.fieldError("extension:"+name, errMissingContext)
+		return
+	}
 	if err := e.Context.SetExtension(name, obj); err != nil {
 		e.fieldError("extension:"+name, err)
 	} else {

@@ -498,3 +498,48 @@ func validateReaderWriterCorrected(t *testing.T, tc ReadWriteTest, got interface
 		t.Errorf("unexpected (-want, +got) = %v", diff)
 	}
 }
+
+func TestEventRW_UnsupportedSpecVersion(t *testing.T) {
+	e := event.New("2.0")
+
+	e.SetID("ABC-123")
+	e.SetType("com.example.test")
+	e.SetSource("https://example.com/source")
+	e.SetSubject("subject")
+	e.SetTime(time.Now())
+	e.SetDataSchema("https://example.com/schema")
+	e.SetDataContentType(event.ApplicationJSON)
+	e.SetDataContentEncoding(event.Base64)
+	e.SetExtension("ext", "value")
+
+	for _, field := range []string{"specversion", "id", "type", "source", "subject", "time", "dataschema", "datacontenttype", "datacontentencoding", "extension:ext"} {
+		if e.FieldErrors[field] == nil {
+			t.Errorf("expected a field error for %q, got none", field)
+		}
+	}
+	if err := e.Validate(); err == nil {
+		t.Error("expected a validation error, got none")
+	}
+}
+
+func TestSetData_MissingContext(t *testing.T) {
+	testCases := map[string]struct {
+		contentType string
+		obj         interface{}
+	}{
+		"text":   {contentType: event.TextPlain, obj: "hi"},
+		"binary": {contentType: "application/octet-stream", obj: []byte{1}},
+		"json":   {contentType: event.ApplicationJSON, obj: map[string]string{"a": "b"}},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			e := event.New("2.0")
+			if err := e.SetData(tc.contentType, tc.obj); err == nil {
+				t.Error("expected an error, got nil")
+			}
+			if e.DataEncoded != nil {
+				t.Errorf("expected no encoded data, got %q", e.DataEncoded)
+			}
+		})
+	}
+}

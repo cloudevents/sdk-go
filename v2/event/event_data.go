@@ -20,6 +20,9 @@ import (
 // marshalling to byte array.
 func (e *Event) SetData(contentType string, obj interface{}) error {
 	e.SetDataContentType(contentType)
+	if e.Context == nil {
+		return errMissingContext
+	}
 
 	if e.SpecVersion() != CloudEventsVersionV1 {
 		return e.legacySetData(obj)
