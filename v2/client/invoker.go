@@ -117,9 +117,7 @@ func (r *receiveInvoker) Invoke(ctx context.Context, m binding.Message, respFn p
 		// Drop it and return an error result instead of crashing in respFn.
 		if resp != nil && resp.Context == nil {
 			cecontext.LoggerFrom(ctx).Error("dropping response event: missing Event.Context")
-			if protocol.IsACK(result) {
-				result = fmt.Errorf("response event has no Context")
-			}
+			result = fmt.Errorf("response event has no Context")
 			resp = nil
 		}
 

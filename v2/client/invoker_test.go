@@ -13,6 +13,7 @@ import (
 	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/protocol"
+	cehttp "github.com/cloudevents/sdk-go/v2/protocol/http"
 )
 
 // finishMessage wraps an EventMessage and records the error passed to Finish.
@@ -87,19 +88,25 @@ func TestReceiveInvokerDropsResponseWithoutContext(t *testing.T) {
 		"no defaulters":   nil,
 		"with defaulters": {DefaultIDToUUIDIfNotSet, DefaultTimeToNowIfNotSet},
 	} {
-		t.Run(name, func(t *testing.T) {
-			testReceiveInvokerDropsResponseWithoutContext(t, defaulters)
-		})
+		for resultName, result := range map[string]protocol.Result{
+			"ACK":      protocol.ResultACK,
+			"HTTP 202": cehttp.NewResult(202, "ok"),
+			"HTTP 404": cehttp.NewResult(404, "not found"),
+		} {
+			t.Run(name+"/"+resultName, func(t *testing.T) {
+				testReceiveInvokerDropsResponseWithoutContext(t, defaulters, result)
+			})
+		}
 	}
 }
 
-func testReceiveInvokerDropsResponseWithoutContext(t *testing.T, defaulters []EventDefaulter) {
-	invoker, err := newReceiveInvoker(func(event.Event) *event.Event {
+func testReceiveInvokerDropsResponseWithoutContext(t *testing.T, defaulters []EventDefaulter, cbResult protocol.Result) {
+	invoker, err := newReceiveInvoker(func(event.Event) (*event.Event, protocol.Result) {
 		r := event.New("2.0")
 		r.SetID("1")
 		r.SetType("t")
 		r.SetSource("s")
-		return &r
+		return &r, cbResult
 	}, noopObservabilityService{}, nil, defaulters, false)
 	if err != nil {
 		t.Fatal(err)
@@ -132,5 +139,9 @@ func testReceiveInvokerDropsResponseWithoutContext(t *testing.T, defaulters []Ev
 	}
 	if protocol.IsACK(gotResult) {
 		t.Errorf("respFn got result %v, want an error", gotResult)
+	}
+	var httpResult *cehttp.Result
+	if errors.As(gotResult, &httpResult) {
+		t.Errorf("respFn got HTTP result %v, want a plain error", gotResult)
 	}
 }
