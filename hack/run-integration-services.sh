@@ -22,6 +22,7 @@ if [[ "${1:-}" == "stop" ]]; then
 	exit 0
 fi
 
+# start NAME DOCKER_RUN_ARGS : Start a docker container
 start() {
 	local name=$1
 	shift
