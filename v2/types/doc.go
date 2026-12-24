@@ -16,7 +16,7 @@ bool, int32, string, []byte, *url.URL, time.Time
 	+================+================+===================================+
 	|Bool            |bool            |bool                               |
 	+----------------+----------------+-----------------------------------+
-	|Integer         |int32           |Any numeric type with value in     |
+	|Integer         |int32           |Finite whole numeric values in the |
 	|                |                |range of int32                     |
 	+----------------+----------------+-----------------------------------+
 	|String          |string          |string                             |
@@ -37,6 +37,11 @@ or from the canonical string form.
 
 The Parse<Type> and Format<Type> functions convert native types to/from
 canonical strings.
+
+Integer conversions reject fractional numeric values rather than truncating
+them. ParseInteger and string inputs to ToInteger require decimal integer
+syntax, without a decimal point or exponent. Whole-number float32 and float64
+values remain convertible when they are finite and within the int32 range.
 
 Note are no Parse or Format functions for URL or string. For URL use the
 standard url.Parse() and url.URL.String(). The canonical string format of a

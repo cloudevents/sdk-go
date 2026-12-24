@@ -31,9 +31,15 @@ func FormatTime(v time.Time) string { return v.UTC().Format(time.RFC3339Nano) }
 // ParseBool parse canonical string format: "true" or "false"
 func ParseBool(v string) (bool, error) { return strconv.ParseBool(v) }
 
-// ParseInteger parse canonical string format: decimal notation.
+// ParseInteger parses a signed decimal integer in the int32 range.
+// Fractional and exponent forms are not integer strings.
 func ParseInteger(v string) (int32, error) {
-	// Accept floating-point but truncate to int32 as per CE spec.
+	i, err := strconv.ParseInt(v, 10, 32)
+	if err == nil {
+		return int32(i), nil
+	}
+	// Preserve syntax and range error reporting for invalid input. The float
+	// conversion is used only to classify errors, never to accept a value.
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {
 		return 0, err
@@ -44,7 +50,7 @@ func ParseInteger(v string) (int32, error) {
 	if f > math.MaxInt32 || f < math.MinInt32 {
 		return 0, rangeErr(v)
 	}
-	return int32(f), nil
+	return 0, convertErr(int32(0), v)
 }
 
 // ParseBinary parse canonical string format: standard base64 encoding
@@ -91,6 +97,7 @@ func Format(v interface{}) (string, error) {
 
 // Validate v is a valid CloudEvents attribute value, convert it to one of:
 // bool, int32, string, []byte, types.URI, types.URIRef, types.Timestamp
+// Floating-point values must be finite whole numbers in the int32 range.
 func Validate(v interface{}) (interface{}, error) {
 	switch v := v.(type) {
 	case bool, int32, string, []byte:
@@ -115,6 +122,9 @@ func Validate(v interface{}) (interface{}, error) {
 		}
 		if f > math.MaxInt32 || f < math.MinInt32 {
 			return nil, rangeErr(v)
+		}
+		if math.Trunc(f) != f {
+			return nil, convertErr(int32(0), v)
 		}
 		return int32(f), nil
 
@@ -212,7 +222,8 @@ func ToBool(v interface{}) (bool, error) {
 	}
 }
 
-// ToInteger accepts any numeric value in int32 range, or canonical string.
+// ToInteger accepts a finite whole numeric value in the int32 range, or a
+// signed decimal integer string. It does not truncate fractional values.
 func ToInteger(v interface{}) (int32, error) {
 	v, err := Validate(v)
 	if err != nil {
