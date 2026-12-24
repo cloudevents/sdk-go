@@ -18,8 +18,12 @@ import (
 )
 
 const (
-	prefix      = "ce-"
-	contentType = "Content-Type"
+	prefix = "ce-"
+
+	// contentType identifies the event format in structured mode and the data media type in binary mode.
+	contentType = "content-type"
+	// legacyContentType is retained for compatibility with older senders and consumers.
+	legacyContentType = "Content-Type"
 )
 
 var specs = spec.WithPrefix(prefix)
@@ -38,12 +42,14 @@ func NewMessage(pm *pubsub.Message) *Message {
 	var f format.Format = nil
 	var version spec.Version = nil
 	if pm.Attributes != nil {
-		// Use Content-type attr to determine if message is structured and
-		// set format.
-		if s := pm.Attributes[contentType]; format.IsFormat(s) {
+		s, ok := pm.Attributes[contentType]
+		if !ok {
+			// Use the legacy key only when the binding's content-type is absent.
+			s = pm.Attributes[legacyContentType]
+		}
+		if format.IsFormat(s) {
 			f = format.Lookup(s)
 		}
-		// Binary v0.3:
 		if s := pm.Attributes[specs.PrefixedSpecVersionName()]; s != "" {
 			version = specs.Version(s)
 		}
@@ -61,40 +67,48 @@ var _ binding.Message = (*Message)(nil)
 var _ binding.MessageMetadataReader = (*Message)(nil)
 
 func (m *Message) ReadEncoding() binding.Encoding {
-	if m.version != nil {
-		return binding.EncodingBinary
-	}
+	// Structured messages may duplicate CloudEvents attributes in metadata.
 	if m.format != nil {
 		return binding.EncodingStructured
+	}
+	if m.version != nil {
+		return binding.EncodingBinary
 	}
 	return binding.EncodingUnknown
 }
 
 func (m *Message) ReadStructured(ctx context.Context, encoder binding.StructuredWriter) error {
-	if m.version != nil {
-		return binding.ErrNotStructured
-	}
-	if m.format == nil {
+	if m.ReadEncoding() != binding.EncodingStructured {
 		return binding.ErrNotStructured
 	}
 	return encoder.SetStructuredEvent(ctx, m.format, bytes.NewReader(m.internal.Data))
 }
 
 func (m *Message) ReadBinary(ctx context.Context, encoder binding.BinaryWriter) (err error) {
-	if m.format != nil {
+	if m.ReadEncoding() != binding.EncodingBinary {
 		return binding.ErrNotBinary
+	}
+	dataContentType := m.version.AttributeFromKind(spec.DataContentType)
+	mediaType, hasContentType := m.binaryDataContentType(dataContentType)
+	if hasContentType {
+		if err := encoder.SetAttribute(dataContentType, mediaType); err != nil {
+			return err
+		}
 	}
 
 	for k, v := range m.internal.Attributes {
-		if strings.HasPrefix(k, prefix) {
-			attr := m.version.Attribute(k)
-			if attr != nil {
-				err = encoder.SetAttribute(attr, string(v))
-			} else {
-				err = encoder.SetExtension(strings.TrimPrefix(k, prefix), string(v))
-			}
-		} else if k == contentType {
-			err = encoder.SetAttribute(m.version.AttributeFromKind(spec.DataContentType), string(v))
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		attr := m.version.Attribute(k)
+		switch {
+		case attr == nil:
+			err = encoder.SetExtension(strings.TrimPrefix(k, prefix), v)
+		case attr.Kind() == spec.DataContentType && (hasContentType || v == ""):
+			// Only forward mixed-case names when no exact key supplied a value.
+			continue
+		default:
+			err = encoder.SetAttribute(attr, v)
 		}
 		if err != nil {
 			return err
@@ -111,9 +125,24 @@ func (m *Message) ReadBinary(ctx context.Context, encoder binding.BinaryWriter) 
 func (m *Message) GetAttribute(k spec.Kind) (spec.Attribute, interface{}) {
 	attr := m.version.AttributeFromKind(k)
 	if attr != nil {
+		if k == spec.DataContentType {
+			// Preserve the empty string returned by the Pub/Sub reader for missing attributes.
+			value, _ := m.binaryDataContentType(attr)
+			return attr, value
+		}
 		return attr, m.internal.Attributes[prefix+attr.Name()]
 	}
 	return nil, nil
+}
+
+func (m *Message) binaryDataContentType(attr spec.Attribute) (string, bool) {
+	for _, key := range []string{contentType, attr.PrefixedName(), legacyContentType} {
+		if value := m.internal.Attributes[key]; value != "" {
+			return value, true
+		}
+	}
+
+	return "", false
 }
 
 func (m *Message) GetExtension(name string) interface{} {
