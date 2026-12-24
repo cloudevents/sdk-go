@@ -271,3 +271,31 @@ func TestEventReceiverServeHTTP_Unreadable(t *testing.T) {
 		require.Equal(t, tc.wantBody, rw.Body.String(), tc.body)
 	}
 }
+
+func TestEventReceiverServeHTTP_BodyTooLarge(t *testing.T) {
+	p, err := cloudevents.NewHTTP()
+	require.NoError(t, err)
+	h, err := client.NewHTTPReceiveHandler(context.Background(), p, func(cloudevents.Event) {})
+	require.NoError(t, err)
+
+	const body = `{"specversion":"1.0","id":"1","source":"/source","type":"type"}`
+	for _, ct := range []string{cloudevents.ApplicationCloudEventsJSON, cloudevents.ApplicationJSON} {
+		for limit, want := range map[int64]int{
+			int64(len(body)):     http.StatusOK,
+			int64(len(body)) - 1: http.StatusRequestEntityTooLarge,
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			req.Header.Set("Content-Type", ct)
+			if ct == cloudevents.ApplicationJSON {
+				req.Header.Set("ce-specversion", "1.0")
+				req.Header.Set("ce-id", "1")
+				req.Header.Set("ce-source", "/source")
+				req.Header.Set("ce-type", "type")
+			}
+			rw := httptest.NewRecorder()
+			req.Body = http.MaxBytesReader(rw, req.Body, limit)
+			h.ServeHTTP(rw, req)
+			require.Equal(t, want, rw.Code, "%s with a limit of %d", ct, limit)
+		}
+	}
+}
