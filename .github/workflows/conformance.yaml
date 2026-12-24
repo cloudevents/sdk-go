@@ -32,9 +32,6 @@ jobs:
           cache-dependency-path: v2/go.sum
         id: go
 
-      - name: Update git submodule
-        run: git submodule sync && git submodule update --init
-
-      - name: Build
-        run: ./hack/conformance-test.sh
+      - name: Test
+        run: make conformance
 

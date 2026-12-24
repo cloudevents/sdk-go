@@ -22,57 +22,6 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
 
-    services:
-      kafka:
-        image: lensesio/fast-data-dev
-        env:
-          ADV_HOST: localhost
-        ports:
-          - 9091:9091
-          - 9092:9092
-
-      kafka_confluent:
-        image: confluentinc/confluent-local:7.6.0
-        ports:
-          - "9192:9192"
-        env:
-          KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://localhost:29192,PLAINTEXT_HOST://localhost:9192'
-          KAFKA_CONTROLLER_QUORUM_VOTERS: '1@localhost:29193'
-          KAFKA_LISTENERS: 'PLAINTEXT://localhost:29192,CONTROLLER://localhost:29193,PLAINTEXT_HOST://0.0.0.0:9192'
-
-      natss:
-        image: nats-streaming:0.22.1
-        ports:
-          - 4222:4222
-
-      amqp:
-        image: scholzj/qpid-dispatch
-        env:
-          QDROUTERD_CONFIG_OPTIONS: |
-            router {
-                mode: standalone
-                id: ZTg2NDQ0N2Q1YjU1OGE1N2NkNzY4NDFk
-                workerThreads: 4
-            }
-            log {
-                 module: DEFAULT
-                 enable: trace+
-                 timestamp: true
-            }
-            listener {
-                 role: normal
-                 host: 0.0.0.0
-                 port: amqp
-                 saslMechanisms: ANONYMOUS
-            }
-        ports:
-          - 5672:5672
-      
-      mqtt:
-        image: eclipse-mosquitto:1.6
-        ports:
-          - 1883:1883
-
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,14 +33,6 @@ jobs:
           cache-dependency-path: v2/go.sum
         id: go
 
-      - name: run jetstream
-        run: |
-          # The tests dial 4223; NATS listens on 4222 inside the container.
-          docker run --name nats-server -p 4223:4222 -d nats:2.12.0 -js
-
+      # Starts the brokers, runs the suite and stops them.
       - name: Test
-        run: ./hack/integration-test.sh
-
-      - name: stop jetstream
-        run: docker stop nats-server
-        if: always()
+        run: make integration

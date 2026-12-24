@@ -37,7 +37,7 @@ Agents: otherwise fill every section except the optional "Where to look", writin
 
 ## Checklist
 - [ ] Every commit is signed off (`git commit -s`) for the [DCO](https://developercertificate.org/)
-- [ ] `gofmt -s` passes, and `golangci-lint run` passes for changes in `v2/`
+- [ ] `make` passes
 - [ ] New Go and shell files carry the license header from `hack/boilerplate/`
 - [ ] Docs and samples are updated if the public API changed
 - [ ] AI tools helped write this PR <!-- optional disclosure; you remain responsible for the code you sign off -->

@@ -36,4 +36,4 @@ jobs:
         run: git submodule sync && git submodule update --init
 
       - name: Build
-        run: ./hack/observability-test.sh
+        run: make observability

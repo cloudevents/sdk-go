@@ -60,39 +60,24 @@ Use the Go version that `v2/go.mod` requires. Run a single test from the owning 
 cd v2 && go test -race -run TestName ./event/
 ```
 
-The `hack/` scripts are most of what CI runs. Each covers a different scope, and none of them
-covers everything:
+Run these from the repository root:
 
-- `hack/build-test.sh` compiles every module except `test/` and `conformance/`. Read its output
-  for compile errors.
-- `hack/unit-test.sh` runs unit tests for the same modules, then runs `go mod tidy` in each.
-  Check `git status` afterwards and keep only the `go.mod`/`go.sum` changes your PR needs.
-- `hack/conformance-test.sh` and `hack/observability-test.sh` run the suites in
-  `test/conformance` and `test/observability`. Conformance reads its cases from a git submodule:
-  run `git submodule update --init` first.
-- `hack/vuln-check.sh` runs govulncheck on every module. Run it when you add or upgrade a
-  dependency.
+- `make` before every push. It checks go.mod/go.sum tidiness, formatting and lint, then builds and
+  runs the unit tests, including the `test/sql` suite.
+- `make integration` after changing a protocol. It starts the brokers in Docker, runs
+  `test/integration` and stops them. Some suites skip when they cannot reach their broker, so check
+  the output for skipped tests.
+- `make fmt` when the format check fails.
+- `make tidy` when the tidiness check fails. Commit only the `go.mod`/`go.sum` changes your PR
+  needs. Dependabot PRs fail this check too, because Dependabot tidies only the module it bumps and
+  leaves the modules that `replace` it stale. A maintainer runs `make tidy` and pushes the result to
+  the bot's branch.
+- `hack/vuln-check.sh` when you add or upgrade a dependency.
 
-Integration tests (`test/integration`) need message brokers. `hack/run-integration-services.sh`
-starts Kafka, NATS Streaming, AMQP and MQTT in Docker. Start the other two yourself:
-
-- Confluent Kafka on port 9192: copy the service from `.github/workflows/integration.yaml`.
-- NATS JetStream on port 4223: `docker run -p 4223:4222 nats -js` (NATS listens on 4222 inside
-  the container).
-
-Run the suite with `hack/integration-test.sh`, which runs each package serially. Some suites skip,
-rather than fail, when they cannot reach their broker, so check the output for skipped tests.
-
-Changes to `sql/v2` also need `cd test/sql && go test ./...`. That module holds the SQL
-regression tests. No `hack/` script runs it, so CI runs it in a separate step of
-`.github/workflows/go-unit-test.yaml`.
-
-Before pushing:
-
-- Format with `gofmt -s -w` on the files you changed. CI checks `gofmt -s`, which is stricter
-  than `go fmt`.
-- Lint `v2/` changes with `cd v2 && golangci-lint run`, using the golangci-lint version pinned in
-  `.github/workflows/go-lint.yaml` (configuration in `.golangci.yaml`).
+`make` and `make integration` leave out the conformance and observability suites, which `make ci`
+also runs. To iterate on one protocol, start the brokers with `make integration-services`, run its
+package with `go test -count=1` from `test/integration`, and stop them with
+`make integration-services-stop`.
 
 Use the existing test helpers: `v2/test` for event assertions, `v2/binding/test` for mock
 messages, `v2/client/test` for a mock client.

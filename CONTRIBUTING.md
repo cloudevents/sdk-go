@@ -25,9 +25,19 @@ then use the `--signoff` flag for your commits.
 git commit --signoff
 ```
 
-### Style Guide
+### Check your change
 
-Code style for this module is maintained using [`go fmt`](https://golang.org/cmd/go/#hdr-Gofmt__reformat__package_sources).
+Run these from the repository root:
+
+| When | Command |
+|---|---|
+| Before every push | `make` |
+| After changing a protocol (needs Docker) | `make integration` |
+| When `make` reports a formatting problem | `make fmt` |
+| When `make` reports an untidy `go.mod` or `go.sum` | `make tidy` |
+
+`make` covers most of what CI checks. CI also runs the integration, conformance and observability
+suites and a vulnerability scan on every pull request.
 
 ### Maintainers
 
