@@ -38,9 +38,10 @@ const ContentLength = "Content-Length"
 // The Message instance *must* be constructed from NewMessage function.
 // This message *cannot* be read several times. In order to read it more times, buffer it using binding/buffering methods
 type Message struct {
-	Header     nethttp.Header
-	BodyReader io.ReadCloser
-	OnFinish   func(error) error
+	Header nethttp.Header
+	// BodyReader and OnFinish are left out of JSON so that loggers can encode the Message.
+	BodyReader io.ReadCloser     `json:"-"`
+	OnFinish   func(error) error `json:"-"`
 
 	ctx context.Context
 
