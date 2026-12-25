@@ -1416,7 +1416,7 @@ func TestUnmarshalWithOrderingError(t *testing.T) {
 
 // The error names the reason, whichever of the two read paths handles the field.
 func TestUnmarshalInvalidURIError(t *testing.T) {
-	const reason = `: parse "http://[bad": missing ']' in host`
+	const reason = ` (http://[bad): parse "http://[bad": missing ']' in host`
 	testCases := map[string]struct {
 		json    string
 		wantErr string

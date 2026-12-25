@@ -502,7 +502,7 @@ func readUriRef(iter *jsoniter.Iterator) types.URIRef {
 	str := iter.ReadString()
 	uriRef, err := types.NewURIRef(str)
 	if err != nil {
-		iter.Error = fmt.Errorf("cannot parse uri ref: %w", err)
+		iter.Error = fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
 		return types.URIRef{}
 	}
 	if uriRef == nil {
@@ -521,17 +521,19 @@ func readStrPtr(iter *jsoniter.Iterator) *string {
 }
 
 func readUriRefPtr(iter *jsoniter.Iterator) *types.URIRef {
-	uriRef, err := types.NewURIRef(iter.ReadString())
+	str := iter.ReadString()
+	uriRef, err := types.NewURIRef(str)
 	if err != nil {
-		iter.Error = fmt.Errorf("cannot parse uri ref: %w", err)
+		iter.Error = fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
 	}
 	return uriRef
 }
 
 func readUriPtr(iter *jsoniter.Iterator) *types.URI {
-	uri, err := types.NewURI(iter.ReadString())
+	str := iter.ReadString()
+	uri, err := types.NewURI(str)
 	if err != nil {
-		iter.Error = fmt.Errorf("cannot parse uri: %w", err)
+		iter.Error = fmt.Errorf("cannot parse uri (%s): %w", str, err)
 	}
 	return uri
 }
@@ -562,7 +564,7 @@ func toUriRefPtr(val jsoniter.Any) (*types.URIRef, error) {
 	}
 	uriRef, err := types.NewURIRef(str)
 	if err != nil {
-		return nil, fmt.Errorf("cannot parse uri ref: %w", err)
+		return nil, fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
 	}
 	return uriRef, nil
 }
@@ -574,7 +576,7 @@ func toUriPtr(val jsoniter.Any) (*types.URI, error) {
 	}
 	uri, err := types.NewURI(str)
 	if err != nil {
-		return nil, fmt.Errorf("cannot parse uri: %w", err)
+		return nil, fmt.Errorf("cannot parse uri (%s): %w", str, err)
 	}
 	return uri, nil
 }
