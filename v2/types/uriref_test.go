@@ -58,6 +58,23 @@ func TestParseURIRef(t *testing.T) {
 	}
 }
 
+func TestNewURIRef(t *testing.T) {
+	got, err := types.NewURIRef("http://example.com/path")
+	if err != nil || got.String() != "http://example.com/path" {
+		t.Errorf("NewURIRef() = %v, %v, want the parsed value", got, err)
+	}
+
+	got, err = types.NewURIRef("")
+	if got != nil || err != nil {
+		t.Errorf("NewURIRef(\"\") = %v, %v, want nil, nil", got, err)
+	}
+
+	got, err = types.NewURIRef("http://[bad")
+	if want := `parse "http://[bad": missing ']' in host`; got != nil || err == nil || err.Error() != want {
+		t.Errorf("NewURIRef() = %v, %v, want error %q", got, err, want)
+	}
+}
+
 func TestJsonMarshalURIRef(t *testing.T) {
 	testCases := map[string]struct {
 		t    string

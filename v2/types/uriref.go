@@ -20,16 +20,24 @@ type URIRef struct {
 	url.URL
 }
 
-// ParseURIRef attempts to parse the given string as a URI-Reference.
+// ParseURIRef attempts to parse the given string as a URI-Reference. It returns nil if the
+// string is empty or cannot be parsed. Use NewURIRef to get the parsing error.
 func ParseURIRef(u string) *URIRef {
+	parsed, _ := NewURIRef(u)
+	return parsed
+}
+
+// NewURIRef parses the given string as a URI-Reference, and returns an error if it cannot be
+// parsed. It returns nil and no error for an empty string.
+func NewURIRef(u string) (*URIRef, error) {
 	if u == "" {
-		return nil
+		return nil, nil
 	}
 	pu, err := url.Parse(u)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return &URIRef{URL: *pu}
+	return &URIRef{URL: *pu}, nil
 }
 
 // MarshalJSON implements a custom json marshal method used when this type is

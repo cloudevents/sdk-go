@@ -20,16 +20,24 @@ type URI struct {
 	url.URL
 }
 
-// ParseURI attempts to parse the given string as a URI.
+// ParseURI attempts to parse the given string as a URI. It returns nil if the
+// string is empty or cannot be parsed. Use NewURI to get the parsing error.
 func ParseURI(u string) *URI {
+	parsed, _ := NewURI(u)
+	return parsed
+}
+
+// NewURI parses the given string as a URI, and returns an error if it cannot be
+// parsed. It returns nil and no error for an empty string.
+func NewURI(u string) (*URI, error) {
 	if u == "" {
-		return nil
+		return nil, nil
 	}
 	pu, err := url.Parse(u)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return &URI{URL: *pu}
+	return &URI{URL: *pu}, nil
 }
 
 // MarshalJSON implements a custom json marshal method used when this type is
