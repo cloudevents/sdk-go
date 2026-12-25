@@ -15,6 +15,18 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+type ctxKey string
+
+const (
+	ctxKeySubject ctxKey = "subject"
+)
+
+// WithSubject returns a new context with the subject set to the provided value.
+// Send publishes to this subject instead of the one the Sender was created with.
+func WithSubject(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, ctxKeySubject, subject)
+}
+
 type Sender struct {
 	Conn    *nats.Conn
 	Subject string
@@ -56,6 +68,13 @@ func NewSenderFromConn(conn *nats.Conn, subject string, opts ...SenderOption) (*
 	return s, nil
 }
 
+func (s *Sender) getSendSubject(ctx context.Context) string {
+	if subject, ok := ctx.Value(ctxKeySubject).(string); ok {
+		return subject
+	}
+	return s.Subject
+}
+
 func (s *Sender) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) (err error) {
 	defer func() {
 		if err2 := in.Finish(err); err2 != nil {
@@ -71,7 +90,7 @@ func (s *Sender) Send(ctx context.Context, in binding.Message, transformers ...b
 	if err = WriteMsg(ctx, in, writer, transformers...); err != nil {
 		return err
 	}
-	return s.Conn.Publish(s.Subject, writer.Bytes())
+	return s.Conn.Publish(s.getSendSubject(ctx), writer.Bytes())
 }
 
 // Close implements Closer.Close
