@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"os"
 	"testing"
+	"time"
 
 	ce_nats "github.com/cloudevents/sdk-go/protocol/nats/v2"
 	"github.com/cloudevents/sdk-go/v2/binding"
@@ -64,6 +65,54 @@ func TestSendStructuredMessagedToStructures(t *testing.T) {
 					AssertEventEquals(t, eventIn, ConvertEventExtensionsToString(t, eventOut))
 				})
 			})
+		})
+	}
+}
+
+func TestSendWithSubject(t *testing.T) {
+	conn := testConn(t)
+	defer conn.Close()
+
+	prefix := "test-ce-client-" + uuid.New().String()
+	defaultSubject := prefix + ".default"
+	overrideSubject := prefix + ".override"
+
+	tests := []struct {
+		name          string
+		senderSubject string
+		ctx           context.Context
+		wantSubject   string
+	}{
+		{
+			name:          "sender subject",
+			senderSubject: defaultSubject,
+			ctx:           context.Background(),
+			wantSubject:   defaultSubject,
+		}, {
+			name:          "context subject without a sender subject",
+			senderSubject: "",
+			ctx:           ce_nats.WithSubject(context.Background(), overrideSubject),
+			wantSubject:   overrideSubject,
+		}, {
+			name:          "context subject overrides the sender subject",
+			senderSubject: defaultSubject,
+			ctx:           ce_nats.WithSubject(context.Background(), overrideSubject),
+			wantSubject:   overrideSubject,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sub, err := conn.SubscribeSync(prefix + ".*")
+			require.NoError(t, err)
+			defer func() { require.NoError(t, sub.Unsubscribe()) }()
+
+			s, err := ce_nats.NewSenderFromConn(conn, tt.senderSubject)
+			require.NoError(t, err)
+			require.NoError(t, s.Send(tt.ctx, MustCreateMockStructuredMessage(t, FullEvent())))
+
+			msg, err := sub.NextMsg(5 * time.Second)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSubject, msg.Subject)
 		})
 	}
 }
