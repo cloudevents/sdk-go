@@ -13,6 +13,7 @@ import (
 	"github.com/IBM/sarama"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -112,4 +113,39 @@ func TestSenderWithKey(t *testing.T) {
 	kafkaMsg := syncProducerMock.sent[0]
 	require.Equal(t, kafkaMsg.Topic, topic)
 	require.Equal(t, kafkaMsg.Key, sarama.StringEncoder("hello"))
+}
+
+func TestSenderKeyWinsOverPartitionKey(t *testing.T) {
+	event := test.FullEvent()
+	event.SetExtension("partitionkey", "from-event")
+
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want sarama.Encoder
+	}{
+		"message key": {
+			ctx:  WithMessageKey(context.TODO(), sarama.StringEncoder("hello")),
+			want: sarama.StringEncoder("hello"),
+		},
+		"empty message key": {
+			ctx:  WithMessageKey(context.TODO(), sarama.StringEncoder("")),
+			want: sarama.StringEncoder(""),
+		},
+		"no message key": {
+			ctx:  context.TODO(),
+			want: sarama.StringEncoder("from-event"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			producer := &syncProducerMock{}
+			sender := &Sender{topic: "aaa", syncProducer: producer}
+			require.NoError(t, sender.Send(tc.ctx, binding.ToMessage(&event)))
+
+			require.Len(t, producer.sent, 1)
+			require.Equal(t, tc.want, producer.sent[0].Key)
+			require.Contains(t, producer.sent[0].Headers, sarama.RecordHeader{
+				Key: []byte("ce_partitionkey"), Value: []byte("from-event"),
+			})
+		})
+	}
 }

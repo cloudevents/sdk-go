@@ -65,6 +65,8 @@ func (s *Sender) Send(ctx context.Context, m binding.Message, transformers ...bi
 
 	if k := ctx.Value(withMessageKey{}); k != nil {
 		kafkaMessage.Key = k.(sarama.Encoder)
+		// The key set by the user wins over the partitionkey extension.
+		ctx = WithSkipKeyMapping(ctx)
 	}
 
 	if err = WriteProducerMessage(ctx, m, &kafkaMessage, transformers...); err != nil {
@@ -87,7 +89,8 @@ func (s *Sender) Close(ctx context.Context) error {
 
 type withMessageKey struct{}
 
-// WithMessageKey allows to set the key used when sending the producer message
+// WithMessageKey allows to set the key used when sending the producer message.
+// The partitionkey extension of the event is then not used as the key.
 func WithMessageKey(ctx context.Context, key sarama.Encoder) context.Context {
 	return context.WithValue(ctx, withMessageKey{}, key)
 }
