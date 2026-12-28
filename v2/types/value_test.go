@@ -33,10 +33,11 @@ func Example() {
 		i, err := types.ToInteger(v)
 		fmt.Printf("%v %v\n", i, err)
 	}
-	printInt(123.456)
+	printInt(123.0)
 	printInt("456")
 	printInt(int64(99999))
 	// But not illegal or out-of-range values
+	printInt(123.456)
 	printInt(math.MaxInt32 + 1)
 	printInt("not an int")
 
@@ -46,6 +47,7 @@ func Example() {
 	// 123 <nil>
 	// 456 <nil>
 	// 99999 <nil>
+	// 0 cannot convert 123.456 to int32
 	// 0 cannot convert 2147483648 to int32: out of range
 	// 0 strconv.ParseFloat: parsing "not an int": invalid syntax
 }
@@ -150,8 +152,8 @@ func TestInteger(t *testing.T) {
 	x.ok(uint16(16), int32(16), "16")
 	x.ok(uint32(32), int32(32), "32")
 	x.ok(uint64(64), int32(64), "64")
-	x.ok(float32(123.4), int32(123), "123")
-	x.ok(float64(-567.8), int32(-567), "-567")
+	x.ok(float32(123), int32(123), "123")
+	x.ok(float64(-567), int32(-567), "-567")
 	i := new(uint16)
 	*i = 24 // non-nil pointers allowed
 	x.ok(i, int32(24), "24")
@@ -164,10 +166,10 @@ func TestInteger(t *testing.T) {
 	x.ok(float64(math.MaxInt32), int32(math.MaxInt32), strconv.Itoa(math.MaxInt32))
 	x.ok(float64(math.MinInt32), int32(math.MinInt32), strconv.Itoa(math.MinInt32))
 
-	x.str("123.456", int32(123))
-	x.str("-123.456", int32(-123))
-	x.str(".9", int32(0))
-	x.str("-.9", int32(0))
+	x.err("123.456", "cannot convert \"123.456\" to int32")
+	x.err("-123.456", "cannot convert \"-123.456\" to int32")
+	x.err(".9", "cannot convert \".9\" to int32")
+	x.err("-.9", "cannot convert \"-.9\" to int32")
 
 	x.err(math.MaxInt32+1, "cannot convert 2147483648 to int32: out of range")
 	x.err(uint32(math.MaxInt32+1), "cannot convert 0x80000000 to int32: out of range")
