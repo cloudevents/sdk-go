@@ -11,10 +11,13 @@ import (
 	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
 	"cloud.google.com/go/pubsub/v2/pstest"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -27,6 +30,7 @@ func (pc *testPubsubClient) NewWithAttributesInterceptor(ctx context.Context, pr
 	pc.srv = pstest.NewServer()
 	conn, err := grpc.NewClient(pc.srv.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(customAttributesInterceptor(map[string]string{
 		"Content-Type":        "text/json",
+		"ce-datacontenttype":  "text/json",
 		"ce-dataschema":       "http://example.com/schema",
 		"ce-exbinary":         "AAECAw==",
 		"ce-exbool":           "true",
@@ -126,6 +130,92 @@ func TestPublishMessageHasCustomAttributes(t *testing.T) {
 		"Proxy-Authorization": "YWxhZGRpbjpvcGVuc2VzYW1l",
 	}), test.FullMessage())
 	require.NoError(err)
+}
+
+func TestConcurrentSendWithCustomAttributes(t *testing.T) {
+	ctx := context.Background()
+	pc := &testPubsubClient{}
+	client, err := pc.New(ctx, "test-project")
+	require.NoError(t, err)
+	defer pc.Close()
+	defer client.Close()
+
+	prot, err := New(ctx, WithClient(client), WithProjectID("test-project"),
+		WithTopicID("test-topic"), AllowCreateTopic(true))
+	require.NoError(t, err)
+
+	for _, encoding := range []binding.Encoding{binding.EncodingStructured, binding.EncodingBinary} {
+		t.Run(encoding.String(), func(t *testing.T) {
+			pc.srv.ClearMessages()
+			attrs := map[string]string{"custom": "preserved"}
+			shared := WithCustomAttributes(binding.WithPreferredEventEncoding(ctx, encoding), attrs)
+
+			const count = 16
+			var group errgroup.Group
+			var wantIDs []string
+			for i := range count {
+				e := test.MinEvent()
+				e.SetID(fmt.Sprintf("event-%d", i))
+				wantIDs = append(wantIDs, e.ID())
+				group.Go(func() error {
+					return prot.Send(shared, binding.ToMessage(&e))
+				})
+			}
+			require.NoError(t, group.Wait())
+			require.Equal(t, map[string]string{"custom": "preserved"}, attrs)
+
+			var gotIDs []string
+			for _, published := range pc.srv.Messages() {
+				require.Equal(t, "preserved", published.Attributes["custom"])
+				msg := NewMessage(&pubsub.Message{Attributes: published.Attributes, Data: published.Data})
+				require.Equal(t, encoding, msg.ReadEncoding())
+				e, err := binding.ToEvent(ctx, msg)
+				require.NoError(t, msg.Finish(err))
+				require.NoError(t, err)
+				gotIDs = append(gotIDs, e.ID())
+			}
+			require.ElementsMatch(t, wantIDs, gotIDs)
+		})
+	}
+}
+
+func TestPublishStructuredMessageLegacyContentType(t *testing.T) {
+	ctx := binding.WithForceStructured(context.Background())
+	pc := &testPubsubClient{}
+	client, err := pc.New(ctx, "test-project")
+	require.NoError(t, err)
+	defer pc.Close()
+	defer client.Close()
+
+	prot, err := New(ctx, WithClient(client), WithProjectID("test-project"),
+		WithTopicID("test-topic"), AllowCreateTopic(true))
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		attributes map[string]string
+		keepLegacy bool
+	}{
+		{name: "absent"},
+		{name: "matching", attributes: map[string]string{"Content-Type": event.ApplicationCloudEventsJSON}, keepLegacy: true},
+		{name: "different", attributes: map[string]string{"Content-Type": "application/json"}},
+		{name: "extra parameters", attributes: map[string]string{"Content-Type": "application/cloudevents+json; charset=utf-8"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pc.srv.ClearMessages()
+			require.NoError(t, prot.Send(WithCustomAttributes(ctx, tt.attributes), test.FullMessage()))
+
+			messages := pc.srv.Messages()
+			require.Len(t, messages, 1)
+			attrs := messages[0].Attributes
+			require.Equal(t, event.ApplicationCloudEventsJSON, attrs["content-type"])
+			if tt.keepLegacy {
+				require.Equal(t, event.ApplicationCloudEventsJSON, attrs["Content-Type"])
+			} else {
+				require.NotContains(t, attrs, "Content-Type")
+			}
+		})
+	}
 }
 
 func TestNackMessageWhenContextCancelledBeforeDelivery(t *testing.T) {
