@@ -13,6 +13,7 @@ import (
 	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/protocol"
+	cehttp "github.com/cloudevents/sdk-go/v2/protocol/http"
 )
 
 // finishMessage wraps an EventMessage and records the error passed to Finish.
@@ -79,5 +80,68 @@ func TestReceiveInvokerReturnsHandlerError(t *testing.T) {
 				t.Errorf("Finish() called with %v, want %v", m.finishIn, tc.handlerResult)
 			}
 		})
+	}
+}
+
+func TestReceiveInvokerDropsResponseWithoutContext(t *testing.T) {
+	for name, defaulters := range map[string][]EventDefaulter{
+		"no defaulters":   nil,
+		"with defaulters": {DefaultIDToUUIDIfNotSet, DefaultTimeToNowIfNotSet},
+	} {
+		for resultName, result := range map[string]protocol.Result{
+			"ACK":      protocol.ResultACK,
+			"HTTP 202": cehttp.NewResult(202, "ok"),
+			"HTTP 404": cehttp.NewResult(404, "not found"),
+		} {
+			t.Run(name+"/"+resultName, func(t *testing.T) {
+				testReceiveInvokerDropsResponseWithoutContext(t, defaulters, result)
+			})
+		}
+	}
+}
+
+func testReceiveInvokerDropsResponseWithoutContext(t *testing.T, defaulters []EventDefaulter, cbResult protocol.Result) {
+	invoker, err := newReceiveInvoker(func(event.Event) (*event.Event, protocol.Result) {
+		r := event.New("2.0")
+		r.SetID("1")
+		r.SetType("t")
+		r.SetSource("s")
+		return &r, cbResult
+	}, noopObservabilityService{}, nil, defaulters, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := event.New()
+	e.SetID("1")
+	e.SetSource("example/uri")
+	e.SetType("example.type")
+	m := (*binding.EventMessage)(&e)
+
+	respFnCalled := false
+	var gotResp binding.Message
+	var gotResult protocol.Result
+	respFn := func(_ context.Context, resp binding.Message, res protocol.Result, _ ...binding.Transformer) error {
+		respFnCalled = true
+		gotResp = resp
+		gotResult = res
+		return nil
+	}
+
+	if err := invoker.Invoke(context.Background(), m, respFn); err != nil {
+		t.Errorf("Invoke() returned %v, want nil", err)
+	}
+	if !respFnCalled {
+		t.Fatal("respFn was not called")
+	}
+	if gotResp != nil {
+		t.Errorf("respFn got response %v, want nil", gotResp)
+	}
+	if protocol.IsACK(gotResult) {
+		t.Errorf("respFn got result %v, want an error", gotResult)
+	}
+	var httpResult *cehttp.Result
+	if errors.As(gotResult, &httpResult) {
+		t.Errorf("respFn got HTTP result %v, want a plain error", gotResult)
 	}
 }
