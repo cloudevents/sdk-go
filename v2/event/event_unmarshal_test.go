@@ -1320,6 +1320,34 @@ func TestUnmarshalWithOrderingError(t *testing.T) {
 			Add("dataschema", "http://example.com/schema").
 			Add("source", "http://example.com/source").
 			End(),
+		"unparseable dataschema, specversion first": new(orderedJsonObjectBuilder).Start().
+			Add("specversion", "1.0").
+			Add("id", "ABC-123").
+			Add("type", "com.example.test").
+			Add("source", "http://example.com/source").
+			Add("dataschema", "http://[bad").
+			End(),
+		"unparseable dataschema, specversion last": new(orderedJsonObjectBuilder).Start().
+			Add("id", "ABC-123").
+			Add("type", "com.example.test").
+			Add("source", "http://example.com/source").
+			Add("dataschema", "http://[bad").
+			Add("specversion", "1.0").
+			End(),
+		"unparseable schemaurl, specversion first": new(orderedJsonObjectBuilder).Start().
+			Add("specversion", "0.3").
+			Add("id", "ABC-123").
+			Add("type", "com.example.test").
+			Add("source", "http://example.com/source").
+			Add("schemaurl", "http://[bad").
+			End(),
+		"unparseable schemaurl, specversion last": new(orderedJsonObjectBuilder).Start().
+			Add("id", "ABC-123").
+			Add("type", "com.example.test").
+			Add("source", "http://example.com/source").
+			Add("schemaurl", "http://[bad").
+			Add("specversion", "0.3").
+			End(),
 		"invalid datacontentencoding with specversion -> datacontentencoding": new(orderedJsonObjectBuilder).Start().
 			Add("id", "ABC-123").
 			Add("type", "com.example.test").
@@ -1382,6 +1410,33 @@ func TestUnmarshalWithOrderingError(t *testing.T) {
 			})
 
 			require.Error(t, err)
+		})
+	}
+}
+
+// The error names the reason, whichever of the two read paths handles the field.
+func TestUnmarshalInvalidURIError(t *testing.T) {
+	const reason = ` (http://[bad): parse "http://[bad": missing ']' in host`
+	testCases := map[string]struct {
+		json    string
+		wantErr string
+	}{
+		"source":               {`{"specversion":"1.0","id":"1","type":"t","source":"http://[bad"}`, "cannot parse uri ref" + reason},
+		"dataschema":           {`{"specversion":"1.0","id":"1","type":"t","source":"/s","dataschema":"http://[bad"}`, "cannot parse uri" + reason},
+		"dataschema, buffered": {`{"dataschema":"http://[bad","id":"1","type":"t","source":"/s","specversion":"1.0"}`, "cannot parse uri" + reason},
+		"schemaurl":            {`{"specversion":"0.3","id":"1","type":"t","source":"/s","schemaurl":"http://[bad"}`, "cannot parse uri ref" + reason},
+		"schemaurl, buffered":  {`{"schemaurl":"http://[bad","id":"1","type":"t","source":"/s","specversion":"0.3"}`, "cannot parse uri ref" + reason},
+		"empty dataschema":     {`{"specversion":"1.0","id":"1","type":"t","source":"/s","dataschema":""}`, ""},
+		"null dataschema":      {`{"specversion":"1.0","id":"1","type":"t","source":"/s","dataschema":null}`, ""},
+	}
+	for n, tc := range testCases {
+		t.Run(n, func(t *testing.T) {
+			err := (&event.Event{}).UnmarshalJSON([]byte(tc.json))
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

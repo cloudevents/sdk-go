@@ -500,7 +500,11 @@ func readRawValue(iter *jsoniter.Iterator) []byte {
 
 func readUriRef(iter *jsoniter.Iterator) types.URIRef {
 	str := iter.ReadString()
-	uriRef := types.ParseURIRef(str)
+	uriRef, err := types.NewURIRef(str)
+	if err != nil {
+		iter.Error = fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
+		return types.URIRef{}
+	}
 	if uriRef == nil {
 		iter.Error = fmt.Errorf("cannot parse uri ref: %v", str)
 		return types.URIRef{}
@@ -517,11 +521,21 @@ func readStrPtr(iter *jsoniter.Iterator) *string {
 }
 
 func readUriRefPtr(iter *jsoniter.Iterator) *types.URIRef {
-	return types.ParseURIRef(iter.ReadString())
+	str := iter.ReadString()
+	uriRef, err := types.NewURIRef(str)
+	if err != nil {
+		iter.Error = fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
+	}
+	return uriRef
 }
 
 func readUriPtr(iter *jsoniter.Iterator) *types.URI {
-	return types.ParseURI(iter.ReadString())
+	str := iter.ReadString()
+	uri, err := types.NewURI(str)
+	if err != nil {
+		iter.Error = fmt.Errorf("cannot parse uri (%s): %w", str, err)
+	}
+	return uri
 }
 
 func readTimestamp(iter *jsoniter.Iterator) *types.Timestamp {
@@ -548,7 +562,11 @@ func toUriRefPtr(val jsoniter.Any) (*types.URIRef, error) {
 	if val.LastError() != nil {
 		return nil, val.LastError()
 	}
-	return types.ParseURIRef(str), nil
+	uriRef, err := types.NewURIRef(str)
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse uri ref (%s): %w", str, err)
+	}
+	return uriRef, nil
 }
 
 func toUriPtr(val jsoniter.Any) (*types.URI, error) {
@@ -556,7 +574,11 @@ func toUriPtr(val jsoniter.Any) (*types.URI, error) {
 	if val.LastError() != nil {
 		return nil, val.LastError()
 	}
-	return types.ParseURI(str), nil
+	uri, err := types.NewURI(str)
+	if err != nil {
+		return nil, fmt.Errorf("cannot parse uri (%s): %w", str, err)
+	}
+	return uri, nil
 }
 
 // UnmarshalJSON implements the json unmarshal method used when this type is
