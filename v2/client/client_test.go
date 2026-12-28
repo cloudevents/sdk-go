@@ -22,10 +22,13 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/binding/test"
 	"github.com/cloudevents/sdk-go/v2/client"
+	cecontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/cloudevents/sdk-go/v2/protocol"
 	cehttp "github.com/cloudevents/sdk-go/v2/protocol/http"
@@ -608,5 +611,42 @@ func TestClientRequestWithoutResponseEvent(t *testing.T) {
 				t.Errorf("Request() = %v, want status %d", res, status)
 			}
 		})
+	}
+}
+
+func TestClientRequestLogsResponseThatIsNotAnEvent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("not an event"))
+	}))
+	defer srv.Close()
+
+	c, err := client.NewHTTP(cehttp.WithTarget(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := event.New()
+	e.SetID("1")
+	e.SetSource("example/uri")
+	e.SetType("example.type")
+
+	var logs bytes.Buffer
+	logger := zap.New(zapcore.NewCore(
+		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
+		zapcore.AddSync(&logs),
+		zap.DebugLevel,
+	))
+	_, _ = c.Request(cecontext.WithLogger(context.Background(), logger.Sugar()), e)
+
+	var entry struct {
+		Resp struct {
+			Header http.Header
+		} `json:"resp"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatalf("failed to parse log output %q: %v", logs.String(), err)
+	}
+	if got := entry.Resp.Header.Get("Content-Type"); got != "text/plain" {
+		t.Errorf("logged response Content-Type = %q, want %q, log output: %s", got, "text/plain", logs.String())
 	}
 }
