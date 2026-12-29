@@ -245,3 +245,68 @@ func TestFromProto(t *testing.T) {
 		})
 	}
 }
+
+func TestFromProtoTextData(t *testing.T) {
+	tests := []struct {
+		contentType string
+		text        string
+		want        string
+	}{
+		{contentType: "text/plain", text: "hello", want: "hello"},
+		{contentType: "text/plain; charset=utf-8", text: "hello", want: "hello"},
+		{contentType: "text/csv", text: "id,name\n1,a\n", want: "id,name\n1,a\n"},
+		{contentType: "text/html", text: "<p>hello</p>", want: "<p>hello</p>"},
+		{contentType: "application/yaml", text: "id: 1\n", want: "id: 1\n"},
+		{contentType: "text/xml", text: "<note>hello</note>", want: "<note>hello</note>"},
+		{contentType: "application/xml", text: "<note>hello</note>", want: "<note>hello</note>"},
+		{contentType: "application/atom+xml; charset=utf-8", text: "<feed/>", want: "<feed/>"},
+		{contentType: "text/csv", text: "", want: ""},
+		// For JSON the text is the value of a JSON string.
+		{contentType: "application/json", text: "hello", want: `"hello"`},
+		{contentType: "application/vnd.example+json", text: "hello", want: `"hello"`},
+		{contentType: "", text: "hello", want: `"hello"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.contentType, func(t *testing.T) {
+			attributes := map[string]*pb.CloudEventAttributeValue{}
+			if tt.contentType != "" {
+				attributes["datacontenttype"] = &pb.CloudEventAttributeValue{
+					Attr: &pb.CloudEventAttributeValue_CeString{CeString: tt.contentType},
+				}
+			}
+			got, err := format.FromProto(&pb.CloudEvent{
+				SpecVersion: "1.0",
+				Id:          "abc-123",
+				Source:      "/source",
+				Type:        "some.type",
+				Attributes:  attributes,
+				Data:        &pb.CloudEvent_TextData{TextData: tt.text},
+			})
+			require.NoError(t, err)
+			require.NoError(t, got.Validate())
+			require.Equal(t, tt.contentType, got.DataContentType())
+			require.Equal(t, tt.want, string(got.Data()))
+		})
+	}
+}
+
+func TestFromProtoXMLTextDataAs(t *testing.T) {
+	type note struct {
+		Text string `xml:",chardata"`
+	}
+	got, err := format.FromProto(&pb.CloudEvent{
+		SpecVersion: "1.0",
+		Id:          "abc-123",
+		Source:      "/source",
+		Type:        "some.type",
+		Attributes: map[string]*pb.CloudEventAttributeValue{
+			"datacontenttype": {Attr: &pb.CloudEventAttributeValue_CeString{CeString: "application/xml"}},
+		},
+		Data: &pb.CloudEvent_TextData{TextData: "<note>hello</note>"},
+	})
+	require.NoError(t, err)
+
+	var data note
+	require.NoError(t, got.DataAs(&data))
+	require.Equal(t, note{Text: "hello"}, data)
+}

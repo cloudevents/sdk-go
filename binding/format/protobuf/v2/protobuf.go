@@ -8,6 +8,7 @@ package format
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	stdtime "time"
 
 	"google.golang.org/protobuf/proto"
@@ -197,6 +198,13 @@ func valueFrom(attr *pb.CloudEventAttributeValue) (interface{}, error) {
 	return types.Validate(v)
 }
 
+// isJSON reports whether data of this media type is JSON, which is also the
+// default when there is none.
+func isJSON(mediaType string) bool {
+	mediaType = strings.ToLower(mediaType)
+	return mediaType == "" || strings.HasSuffix(mediaType, "/json") || strings.HasSuffix(mediaType, "+json")
+}
+
 // Convert from a protobuf variant into the generic, SDK event.
 func FromProto(container *pb.CloudEvent) (*event.Event, error) {
 	e := event.New()
@@ -241,8 +249,17 @@ func FromProto(container *pb.CloudEvent) (*event.Event, error) {
 		// 	return nil, fmt.Errorf("failed to convert binary type (%s) data: %s", contentType, err)
 		// }
 	case *pb.CloudEvent_TextData:
-		if err := e.SetData(contentType, dt.TextData); err != nil {
-			return nil, fmt.Errorf("failed to convert text type (%s) data: %s", contentType, err)
+		e.SetDataContentType(contentType)
+		if isJSON(e.DataMediaType()) {
+			// The text is taken as the value of a JSON string.
+			if err := e.SetData(contentType, dt.TextData); err != nil {
+				return nil, fmt.Errorf("failed to convert text type (%s) data: %s", contentType, err)
+			}
+		} else {
+			// Any other text already is the data in its media type, such as an
+			// XML document or CSV rows. Encoding it again would wrap it, or
+			// fail for a type that has no registered codec.
+			e.DataEncoded = []byte(dt.TextData)
 		}
 	case *pb.CloudEvent_ProtoData:
 		e.SetDataContentType(ContentTypeProtobuf)
