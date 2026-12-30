@@ -1457,3 +1457,42 @@ func (b *orderedJsonObjectBuilder) End() string {
 	str := (*strings.Builder)(b).String()
 	return str[0:len(str)-1] + "}"
 }
+
+func TestUnmarshalDataIndependentOfFieldOrder(t *testing.T) {
+	const attributes = `"specversion":"1.0","id":"1","type":"t","source":"/s"`
+	const contentType = `"datacontenttype":"application/json"`
+
+	for name, tc := range map[string]struct {
+		data    string
+		want    []byte
+		wantErr bool
+	}{
+		"base64":                      {data: `"data_base64":"QUJDREVG"`, want: []byte("ABCDEF")},
+		"base64 wrapped in lines":     {data: `"data_base64":"QUJD\r\nREVG"`, want: []byte("ABCDEF")},
+		"base64 with escapes":         {data: `"data_base64":"\u002B\u002B\/\/"`, want: []byte{0xfb, 0xef, 0xff}},
+		"base64 null":                 {data: `"data_base64":null`},
+		"base64 not a string":         {data: `"data_base64":123`, wantErr: true},
+		"base64 with invalid chars":   {data: `"data_base64":"*"`, wantErr: true},
+		"json":                        {data: `"data":{"a":1}`, want: []byte(`{"a":1}`)},
+		"json with a misspelled null": {data: `"data":nulx`, wantErr: true},
+		"json with an invalid number": {data: `"data":-`, wantErr: true},
+	} {
+		for order, body := range map[string]string{
+			"data first":                  tc.data + "," + attributes + "," + contentType,
+			"data before datacontenttype": attributes + "," + tc.data + "," + contentType,
+			"data last":                   attributes + "," + contentType + "," + tc.data,
+			"no datacontenttype":          attributes + "," + tc.data,
+		} {
+			t.Run(name+"/"+order, func(t *testing.T) {
+				var got event.Event
+				err := event.ReadJson(&got, strings.NewReader("{"+body+"}"))
+				if tc.wantErr {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got.Data())
+			})
+		}
+	}
+}
