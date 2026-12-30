@@ -117,7 +117,7 @@ func (p *Protocol) Send(ctx context.Context, in binding.Message, transformers ..
 		return errors.New("producer is closed")
 	}
 
-	defer in.Finish(err)
+	defer func() { _ = in.Finish(err) }()
 
 	kafkaMsg := &kafka.Message{
 		TopicPartition: kafka.TopicPartition{

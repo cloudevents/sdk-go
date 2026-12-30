@@ -13,6 +13,7 @@ import (
 	"github.com/IBM/sarama"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -21,13 +22,14 @@ type syncProducerMock struct {
 	sent            []*sarama.ProducerMessage
 	isTransactional bool
 	status          sarama.ProducerTxnStatusFlag
+	sendErr         error
 }
 
 func (s *syncProducerMock) SendMessage(msg *sarama.ProducerMessage) (partition int32, offset int64, err error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.sent = append(s.sent, msg)
-	return 0, int64(len(s.sent) - 1), err
+	return 0, int64(len(s.sent) - 1), s.sendErr
 }
 
 func (s *syncProducerMock) SendMessages(msgs []*sarama.ProducerMessage) error {
@@ -112,4 +114,24 @@ func TestSenderWithKey(t *testing.T) {
 	kafkaMsg := syncProducerMock.sent[0]
 	require.Equal(t, kafkaMsg.Topic, topic)
 	require.Equal(t, kafkaMsg.Key, sarama.StringEncoder("hello"))
+}
+
+func TestSendFinishesMessageWithResult(t *testing.T) {
+	for name, sendErr := range map[string]error{
+		"sent":          nil,
+		"send failed":   sarama.ErrNotLeaderForPartition,
+		"client closed": sarama.ErrClosedClient,
+	} {
+		t.Run(name, func(t *testing.T) {
+			sender := &Sender{topic: "aaa", syncProducer: &syncProducerMock{sendErr: sendErr}}
+			finished := 0
+			var finishErr error
+			_ = sender.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+				finished++
+				finishErr = err
+			}))
+			require.Equal(t, 1, finished)
+			require.Equal(t, sendErr, finishErr)
+		})
+	}
 }

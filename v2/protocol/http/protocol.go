@@ -197,15 +197,22 @@ func (p *Protocol) Send(ctx context.Context, m binding.Message, transformers ...
 }
 
 // Request implements binding.Requester
-func (p *Protocol) Request(ctx context.Context, m binding.Message, transformers ...binding.Transformer) (binding.Message, error) {
+func (p *Protocol) Request(ctx context.Context, m binding.Message, transformers ...binding.Transformer) (resp binding.Message, err error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("nil Context")
 	} else if m == nil {
 		return nil, fmt.Errorf("nil Message")
 	}
 
-	var err error
-	defer func() { _ = m.Finish(err) }()
+	defer func() {
+		// A 2xx response is also returned as an error, but some messages
+		// reject on any error.
+		finishErr := err
+		if protocol.IsACK(err) {
+			finishErr = nil
+		}
+		_ = m.Finish(finishErr)
+	}()
 
 	req := p.makeRequest(ctx)
 

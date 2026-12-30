@@ -85,7 +85,7 @@ func (p *Protocol) Send(ctx context.Context, m binding.Message, transformers ...
 	}
 
 	var err error
-	defer m.Finish(err)
+	defer func() { _ = m.Finish(err) }()
 
 	msg := p.publishMsg()
 	if cecontext.TopicFrom(ctx) != "" {
