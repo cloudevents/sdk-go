@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -67,7 +68,7 @@ func (p *Protocol) doWithRetry(ctx context.Context, params *cecontext.RetryParam
 		}()
 		body, err = io.ReadAll(req.Body)
 		if err != nil {
-			panic(err)
+			return nil, fmt.Errorf("failed to read the request body: %w", err)
 		}
 		resetBody(req, body)
 	}

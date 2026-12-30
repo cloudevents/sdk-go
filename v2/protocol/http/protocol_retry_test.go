@@ -8,10 +8,12 @@ package http
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -365,4 +367,23 @@ func TestRequest_transportErrorIsUndelivered(t *testing.T) {
 			assert.False(t, protocol.IsNACK(got))
 		})
 	}
+}
+
+func TestRequestWithRetries_bodyReadError(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer srv.Close()
+	p, err := New(WithTarget(srv.URL))
+	require.NoError(t, err)
+
+	// The client of an incoming request can go away while its body is read.
+	readErr := errors.New("client disconnected")
+	header := http.Header{"Content-Type": {event.ApplicationCloudEventsJSON}}
+	msg := NewMessage(header, io.NopCloser(iotest.ErrReader(readErr)))
+
+	ctx := cecontext.WithRetriesConstantBackoff(context.Background(), time.Millisecond, 1)
+	err = p.Send(ctx, msg)
+	require.ErrorIs(t, err, readErr)
+	require.True(t, protocol.IsUndelivered(err))
+	require.Zero(t, requests)
 }
