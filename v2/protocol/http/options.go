@@ -256,7 +256,13 @@ func WithRoundTripperDecorator(decorator func(roundTripper nethttp.RoundTripper)
 	}
 }
 
-// WithClient sets the protocol client
+// WithClient sets the protocol client.
+//
+// If client.CheckRedirect is nil, New sets a policy that follows only 307 and
+// 308 redirects, which keep the request method and body, and returns any other
+// 3xx response to the caller as a NACK. Setting CheckRedirect opts out of that
+// policy. Note that a custom policy that follows a 301, 302 or 303 can report an
+// ACK for an event whose body was dropped by net/http on the redirect.
 func WithClient(client nethttp.Client) Option {
 	return func(p *Protocol) error {
 		if p == nil {
