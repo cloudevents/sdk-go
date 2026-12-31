@@ -93,3 +93,29 @@ func TestSendFinishesMessageWithError(t *testing.T) {
 	require.Equal(t, 1, finished)
 	require.ErrorIs(t, finishErr, sendErr)
 }
+
+func TestSendFinishesMessageWithoutUsableProducer(t *testing.T) {
+	closed, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": "127.0.0.1:9092"})
+	require.NoError(t, err)
+	closed.Close()
+
+	for name, p := range map[string]*Protocol{
+		"no producer":     {},
+		"closed producer": {producer: closed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			finished := 0
+			var finishErr error
+			err := p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+				finished++
+				finishErr = err
+				require.True(t, p.closerMux.TryLock(), "Finish must not run with the lock held")
+				p.closerMux.Unlock()
+			}))
+			require.Error(t, err)
+			require.Equal(t, 1, finished)
+			require.Equal(t, err, finishErr)
+			require.Equal(t, err, p.Send(context.Background(), nil))
+		})
+	}
+}

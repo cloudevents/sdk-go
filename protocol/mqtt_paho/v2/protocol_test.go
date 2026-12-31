@@ -33,3 +33,17 @@ func TestSendFinishesMessageWithError(t *testing.T) {
 	require.Equal(t, 1, finished)
 	require.ErrorIs(t, finishErr, sendErr)
 }
+
+func TestSendFinishesMessageWithoutPublishOption(t *testing.T) {
+	p := &Protocol{}
+	finished := 0
+	var finishErr error
+	err := p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+		finished++
+		finishErr = err
+	}))
+	require.Error(t, err)
+	require.Equal(t, 1, finished)
+	require.Equal(t, err, finishErr)
+	require.Equal(t, err, p.Send(context.Background(), nil))
+}

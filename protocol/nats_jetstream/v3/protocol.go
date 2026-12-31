@@ -105,12 +105,10 @@ func (p *Protocol) getSendSubject(ctx context.Context) string {
 
 // Send sends messages. Send implements Sender.Sender
 func (p *Protocol) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) (err error) {
-	subject := p.getSendSubject(ctx)
-	if subject == "" {
-		return newValidationError(fieldSendSubject, messageNoSendSubject)
-	}
-
 	defer func() {
+		if in == nil {
+			return
+		}
 		if err2 := in.Finish(err); err2 != nil {
 			if err == nil {
 				err = err2
@@ -119,6 +117,11 @@ func (p *Protocol) Send(ctx context.Context, in binding.Message, transformers ..
 			}
 		}
 	}()
+
+	subject := p.getSendSubject(ctx)
+	if subject == "" {
+		return newValidationError(fieldSendSubject, messageNoSendSubject)
+	}
 
 	if _, err = p.jetStream.StreamNameBySubject(ctx, subject); err != nil {
 		return err

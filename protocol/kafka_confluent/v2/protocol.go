@@ -107,6 +107,13 @@ func (p *Protocol) applyOptions(opts ...Option) error {
 
 // Send message by kafka.Producer. You must monitor the Events() channel when using this function.
 func (p *Protocol) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) (err error) {
+	// Deferred before taking the lock, so that Finish runs after it is released.
+	defer func() {
+		if in != nil {
+			_ = in.Finish(err)
+		}
+	}()
+
 	if p.producer == nil {
 		return errors.New("producer client must be set")
 	}
@@ -116,8 +123,6 @@ func (p *Protocol) Send(ctx context.Context, in binding.Message, transformers ..
 	if p.producer.IsClosed() {
 		return errors.New("producer is closed")
 	}
-
-	defer func() { _ = in.Finish(err) }()
 
 	kafkaMsg := &kafka.Message{
 		TopicPartition: kafka.TopicPartition{
