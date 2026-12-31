@@ -9,6 +9,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/test"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -81,5 +82,21 @@ func TestSend(t *testing.T) {
 			msg := test.FullMessage()
 			_ = p.Send(tt.ctx, msg)
 		})
+	}
+}
+
+func TestSendFinishesMessageWithoutSubject(t *testing.T) {
+	p := &Protocol{}
+	finished := 0
+	var finishErr error
+	err := p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+		finished++
+		finishErr = err
+	}))
+	if err == nil || finished != 1 || finishErr != err {
+		t.Errorf("got error %v, Finish called %d times with %v", err, finished, finishErr)
+	}
+	if got := p.Send(context.Background(), nil); got == nil || got.Error() != err.Error() {
+		t.Errorf("nil message: got error %v, want %v", got, err)
 	}
 }

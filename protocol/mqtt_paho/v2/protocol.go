@@ -79,13 +79,16 @@ func (p *Protocol) applyOptions(opts ...Option) error {
 	return nil
 }
 
-func (p *Protocol) Send(ctx context.Context, m binding.Message, transformers ...binding.Transformer) error {
+func (p *Protocol) Send(ctx context.Context, m binding.Message, transformers ...binding.Transformer) (err error) {
+	defer func() {
+		if m != nil {
+			_ = m.Finish(err)
+		}
+	}()
+
 	if p.publishOption == nil {
 		return fmt.Errorf("the paho.Publish option must not be nil")
 	}
-
-	var err error
-	defer m.Finish(err)
 
 	msg := p.publishMsg()
 	if cecontext.TopicFrom(ctx) != "" {

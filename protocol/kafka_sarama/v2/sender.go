@@ -59,7 +59,7 @@ func makeSender(syncProducer sarama.SyncProducer, topic string, options ...Sende
 
 func (s *Sender) Send(ctx context.Context, m binding.Message, transformers ...binding.Transformer) error {
 	var err error
-	defer m.Finish(err)
+	defer func() { _ = m.Finish(err) }()
 
 	kafkaMessage := sarama.ProducerMessage{Topic: s.topic}
 

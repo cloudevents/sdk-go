@@ -21,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/cloudevents/sdk-go/v2/binding"
+	cecontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/cloudevents/sdk-go/v2/protocol"
 )
 
@@ -408,6 +409,53 @@ func TestDefaultIsRetriable(t *testing.T) {
 		t.Run(n, func(t *testing.T) {
 			if got := defaultIsRetriableFunc(tc.statusCode); got != tc.isRetriable {
 				t.Errorf("expected %v for %d but got %v", tc.isRetriable, tc.statusCode, got)
+			}
+		})
+	}
+}
+
+func TestSendFinishesMessageWithResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		retries int
+		wantErr bool
+	}{
+		"accepted":              {status: http.StatusOK},
+		"accepted with retries": {status: http.StatusOK, retries: 1},
+		"rejected":              {status: http.StatusInternalServerError, wantErr: true},
+		"rejected with retries": {status: http.StatusServiceUnavailable, retries: 1, wantErr: true},
+		"connection closed":     {wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				if tc.status == 0 {
+					panic(http.ErrAbortHandler)
+				}
+				rw.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			p, err := New(WithTarget(srv.URL))
+			require.NoError(t, err)
+
+			ctx := context.Background()
+			if tc.retries > 0 {
+				ctx = cecontext.WithRetriesConstantBackoff(ctx, time.Millisecond, tc.retries)
+			}
+			finished := 0
+			var finishErr error
+			e := newEvent(t, "", nil)
+			err = p.Send(ctx, binding.WithFinish(binding.ToMessage(&e), func(err error) {
+				finished++
+				finishErr = err
+			}))
+
+			require.Equal(t, 1, finished)
+			require.Equal(t, tc.wantErr, !protocol.IsACK(err))
+			if tc.wantErr {
+				require.Error(t, finishErr)
+				require.False(t, protocol.IsACK(finishErr))
+			} else {
+				require.NoError(t, finishErr)
 			}
 		})
 	}

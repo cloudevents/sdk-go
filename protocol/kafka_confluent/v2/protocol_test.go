@@ -7,10 +7,15 @@ package kafka_confluent
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudevents/sdk-go/v2/binding"
+	"github.com/cloudevents/sdk-go/v2/test"
 )
 
 func TestNewProtocol(t *testing.T) {
@@ -64,6 +69,53 @@ func TestNewProtocol(t *testing.T) {
 			if err != nil {
 				assert.Equal(t, tt.errorMessage, err.Error())
 			}
+		})
+	}
+}
+
+func TestSendFinishesMessageWithError(t *testing.T) {
+	producer, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": "127.0.0.1:9092"})
+	require.NoError(t, err)
+	defer producer.Close()
+	p, err := New(WithSender(producer), WithSenderTopic("topic"))
+	require.NoError(t, err)
+
+	sendErr := errors.New("cannot write")
+	finished := 0
+	var finishErr error
+	err = p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+		finished++
+		finishErr = err
+	}), binding.TransformerFunc(func(binding.MessageMetadataReader, binding.MessageMetadataWriter) error {
+		return sendErr
+	}))
+	require.ErrorIs(t, err, sendErr)
+	require.Equal(t, 1, finished)
+	require.ErrorIs(t, finishErr, sendErr)
+}
+
+func TestSendFinishesMessageWithoutUsableProducer(t *testing.T) {
+	closed, err := kafka.NewProducer(&kafka.ConfigMap{"bootstrap.servers": "127.0.0.1:9092"})
+	require.NoError(t, err)
+	closed.Close()
+
+	for name, p := range map[string]*Protocol{
+		"no producer":     {},
+		"closed producer": {producer: closed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			finished := 0
+			var finishErr error
+			err := p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+				finished++
+				finishErr = err
+				require.True(t, p.closerMux.TryLock(), "Finish must not run with the lock held")
+				p.closerMux.Unlock()
+			}))
+			require.Error(t, err)
+			require.Equal(t, 1, finished)
+			require.Equal(t, err, finishErr)
+			require.Equal(t, err, p.Send(context.Background(), nil))
 		})
 	}
 }

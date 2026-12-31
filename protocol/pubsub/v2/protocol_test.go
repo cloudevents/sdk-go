@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/cloudevents/sdk-go/v2/binding"
 	"github.com/cloudevents/sdk-go/v2/test"
 )
 
@@ -207,4 +209,27 @@ func TestPublishMessageHasOrderingKey(t *testing.T) {
 
 	err = prot.Send(WithOrderingKey(ctx, orderingKey), test.FullMessage())
 	require.NoError(err)
+}
+
+func TestSendFinishesMessageWithError(t *testing.T) {
+	ctx := context.Background()
+	pc := &testPubsubClient{}
+	client, err := pc.New(ctx, "project")
+	require.NoError(t, err)
+	defer pc.Close()
+	p, err := New(ctx, WithClient(client), WithProjectID("project"), WithTopicID("topic"))
+	require.NoError(t, err)
+
+	sendErr := errors.New("cannot write")
+	finished := 0
+	var finishErr error
+	err = p.Send(context.Background(), binding.WithFinish(test.FullMessage(), func(err error) {
+		finished++
+		finishErr = err
+	}), binding.TransformerFunc(func(binding.MessageMetadataReader, binding.MessageMetadataWriter) error {
+		return sendErr
+	}))
+	require.ErrorIs(t, err, sendErr)
+	require.Equal(t, 1, finished)
+	require.ErrorIs(t, finishErr, sendErr)
 }

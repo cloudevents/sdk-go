@@ -99,8 +99,7 @@ func (t *Protocol) applyOptions(opts ...Option) error {
 }
 
 // Send implements Sender.Send
-func (t *Protocol) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) error {
-	var err error
+func (t *Protocol) Send(ctx context.Context, in binding.Message, transformers ...binding.Transformer) (err error) {
 	defer func() { _ = in.Finish(err) }()
 
 	topic := cecontext.TopicFrom(ctx)
