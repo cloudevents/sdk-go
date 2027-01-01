@@ -18,13 +18,11 @@ func (l negateExpression) Evaluate(event cloudevents.Event) (interface{}, error)
 	if err != nil {
 		return int32(0), err
 	}
-
 	val, err = utils.Cast(val, cesql.IntegerType)
 	if err != nil {
 		return int32(0), err
 	}
-
-	return -(val.(int32)), nil
+	return checkedInt32(-int64(val.(int32)))
 }
 
 func NewNegateExpression(child cesql.Expression) cesql.Expression {
