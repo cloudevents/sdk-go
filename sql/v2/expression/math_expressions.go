@@ -6,6 +6,8 @@
 package expression
 
 import (
+	"math"
+
 	cesql "github.com/cloudevents/sdk-go/sql/v2"
 	sqlerrors "github.com/cloudevents/sdk-go/sql/v2/errors"
 	"github.com/cloudevents/sdk-go/sql/v2/utils"
@@ -41,6 +43,18 @@ func (s mathExpression) Evaluate(event cloudevents.Event) (interface{}, error) {
 	return s.fn(leftVal.(int32), rightVal.(int32))
 }
 
+// checkedInt32 clamps result to the int32 range and reports a math error
+// on overflow, mirroring ABS.
+func checkedInt32(result int64) (int32, error) {
+	if result > math.MaxInt32 {
+		return math.MaxInt32, sqlerrors.NewMathError("integer overflow")
+	}
+	if result < math.MinInt32 {
+		return math.MinInt32, sqlerrors.NewMathError("integer overflow")
+	}
+	return int32(result), nil
+}
+
 func NewSumExpression(left cesql.Expression, right cesql.Expression) cesql.Expression {
 	return mathExpression{
 		baseBinaryExpression: baseBinaryExpression{
@@ -48,7 +62,7 @@ func NewSumExpression(left cesql.Expression, right cesql.Expression) cesql.Expre
 			right: right,
 		},
 		fn: func(x, y int32) (int32, error) {
-			return x + y, nil
+			return checkedInt32(int64(x) + int64(y))
 		},
 	}
 }
@@ -60,7 +74,7 @@ func NewDifferenceExpression(left cesql.Expression, right cesql.Expression) cesq
 			right: right,
 		},
 		fn: func(x, y int32) (int32, error) {
-			return x - y, nil
+			return checkedInt32(int64(x) - int64(y))
 		},
 	}
 }
@@ -72,22 +86,7 @@ func NewMultiplicationExpression(left cesql.Expression, right cesql.Expression) 
 			right: right,
 		},
 		fn: func(x, y int32) (int32, error) {
-			return x * y, nil
-		},
-	}
-}
-
-func NewModuleExpression(left cesql.Expression, right cesql.Expression) cesql.Expression {
-	return mathExpression{
-		baseBinaryExpression: baseBinaryExpression{
-			left:  left,
-			right: right,
-		},
-		fn: func(x, y int32) (int32, error) {
-			if y == 0 {
-				return 0, sqlerrors.NewMathError("division by zero")
-			}
-			return x % y, nil
+			return checkedInt32(int64(x) * int64(y))
 		},
 	}
 }
@@ -102,7 +101,22 @@ func NewDivisionExpression(left cesql.Expression, right cesql.Expression) cesql.
 			if y == 0 {
 				return 0, sqlerrors.NewMathError("division by zero")
 			}
-			return x / y, nil
+			return checkedInt32(int64(x) / int64(y))
+		},
+	}
+}
+
+func NewModuloExpression(left cesql.Expression, right cesql.Expression) cesql.Expression {
+	return mathExpression{
+		baseBinaryExpression: baseBinaryExpression{
+			left:  left,
+			right: right,
+		},
+		fn: func(x, y int32) (int32, error) {
+			if y == 0 {
+				return 0, sqlerrors.NewMathError("division by zero")
+			}
+			return x % y, nil
 		},
 	}
 }
