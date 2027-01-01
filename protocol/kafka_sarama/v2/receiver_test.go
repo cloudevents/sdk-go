@@ -194,3 +194,28 @@ func TestProtocolOpenInboundTwice(t *testing.T) {
 		t.Fatal("Receive did not return after Close")
 	}
 }
+
+func TestConsumerOpenInboundAfterClose(t *testing.T) {
+	broker, config := newTestBroker(t)
+	client, err := sarama.NewClient([]string{broker.Addr()}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	// The loop joins in its own goroutine, so it takes a few tries to catch it.
+	for i := 0; i < 2000; i++ {
+		c := NewConsumerFromClient(client, "my-group", "my-topic")
+		if err := c.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.OpenInbound(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range broker.History() {
+		if _, ok := r.Request.(*sarama.JoinGroupRequest); ok {
+			t.Fatal("a closed Consumer joined the group")
+		}
+	}
+}

@@ -48,6 +48,8 @@ func (r *Receiver) Cleanup(sarama.ConsumerGroupSession) error {
 	return nil
 }
 
+// Close ends Receive with io.EOF. It does not end the session of a
+// sarama.ConsumerGroup that the caller manages, close that group as well.
 func (r *Receiver) Close(context.Context) error {
 	r.once.Do(func() {
 		close(r.closed)
@@ -169,11 +171,23 @@ func (c *Consumer) OpenInbound(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	select {
+	case <-c.closed:
+		// Close came first, don't join the group only to leave it again.
+		return cg.Close()
+	default:
+	}
 
 	// Only the first error is read, the loop drops the rest.
 	errCh := make(chan error, 1)
 
-	go c.startConsumerGroupLoop(cg, ctx, errCh)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.startConsumerGroupLoop(cg, ctx, errCh)
+	}()
+	// Every return below closes cg first, which ends the loop.
+	defer func() { <-done }()
 
 	select {
 	case <-ctx.Done():
