@@ -1,17 +1,14 @@
-name: Binary math operators
+name: Binary math operations
 tests:
-  - name: Sum
-    expression: 5 + 3
-    result: 8
-  - name: Difference
-    expression: 5 - 3
-    result: 2
-  - name: Multiplication
-    expression: 5 * 3
-    result: 15
-  - name: Division
-    expression: 6 / 2
-    result: 3
+  - name: Precedence of multiplication over addition
+    expression: 4 * 2 + 4 / 2
+    result: 10
+  - name: Precedence of parenthesis over multiplication
+    expression: 4 * (2 + 4) / 2
+    result: 12
+  - name: Division truncated
+    expression: 5 / 3
+    result: 1
   - name: Division by zero returns 0 and fail
     expression: 5 / 0
     result: 0
@@ -61,12 +58,6 @@ tests:
   - name: Implicit casting, with boolean value
     expression: "5 + TRUE"
     result: 6
-  - name: Sum precedence over multiplication
-    expression: 3 * 5 + 1
-    result: 16
-  - name: Sum precedence over multiplication with parenthesis
-    expression: 3 * (5 + 1)
-    result: 18
   - name: Addition overflow clamps and fails
     expression: 2147483647 + 1
     result: 2147483647
