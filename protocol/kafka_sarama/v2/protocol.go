@@ -124,6 +124,7 @@ func (p *Protocol) Receive(ctx context.Context) (binding.Message, error) {
 func (p *Protocol) Close(ctx context.Context) error {
 	if p.ownsClient {
 		// Just closing the client here closes at cascade consumer and producer
+		_ = p.Consumer.Receiver.Close(ctx)
 		return p.Client.Close()
 	}
 	if err := p.Consumer.Close(ctx); err != nil {
