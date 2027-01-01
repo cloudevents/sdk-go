@@ -21,12 +21,14 @@ type functionItem struct {
 type functionTable map[string]*functionItem
 
 func (table functionTable) AddFunction(function cesql.Function) error {
-	item := table[function.Name()]
+	// Function names are case-insensitive, and ResolveFunction looks them up in upper case
+	name := strings.ToUpper(function.Name())
+	item := table[name]
 	if item == nil {
 		item = &functionItem{
 			fixedArgsFunctions: make(map[int]cesql.Function),
 		}
-		table[function.Name()] = item
+		table[name] = item
 	}
 
 	if function.IsVariadic() {
@@ -52,13 +54,20 @@ func (table functionTable) AddFunction(function cesql.Function) error {
 			return errors.New("cannot add the function, " +
 				"because there is already another function defined with the same arity and same name")
 		}
+		if item.variadicFunction != nil && item.variadicFunction.Arity() <= function.Arity() {
+			return errors.New("cannot add the function, " +
+				"because there is already a variadic function defined with the same name and same or lower arity")
+		}
 
 		item.fixedArgsFunctions[function.Arity()] = function
 		return nil
 	}
 }
 
-// Adds user defined function
+// AddFunction adds a user defined function. Its name is case-insensitive.
+//
+// It returns an error when the function cannot be told apart from one that is already defined with
+// the same name, including the built-in functions.
 func AddFunction(fn cesql.Function) error {
 	return globalFunctionTable.AddFunction(fn)
 }

@@ -39,6 +39,7 @@ var HasPrefixFunction cesql.Function = cefn.NewFunction(
     "HASPREFIX",
     []cesql.Type{cesql.StringType, cesql.StringType},
     nil,
+    cesql.BooleanType,
     func(event cloudevents.Event, i []interface{}) (interface{}, error) {
         str := i[0].(string)
         prefix := i[1].(string)
@@ -65,6 +66,10 @@ if res.(bool) {
     fmt.Println("Event type doesn't have the prefix")
 }
 ```
+
+Function names are case-insensitive. `AddFunction` returns an error when the new function cannot be told apart from an
+existing one with the same name. For example, it rejects a `CONCAT` with two arguments, because the built-in `CONCAT`
+takes any number of arguments.
 
 ## Development guide
 
