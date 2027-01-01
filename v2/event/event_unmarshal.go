@@ -128,7 +128,8 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 						return err
 					}
 				}
-				if dataBase64 != nil {
+				// A null data_base64 means no data: it must not replace a cached data member.
+				if dataBase64 != nil && dataBase64.ValueType() != jsoniter.NilValue {
 					stream := jsoniter.ConfigFastest.BorrowStream(nil)
 					defer jsoniter.ConfigFastest.ReturnStream(stream)
 					dataBase64.WriteTo(stream)
@@ -296,10 +297,15 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 		// (checkFlag(state, specVersionV03Flag) && !(checkFlag(state, dataContentTypeFlag) && checkFlag(state, dataBase64Flag)) && key == "data")
 		if (state&(specVersionV1Flag|dataContentTypeFlag) == specVersionV1Flag && (key == "data" || key == "data_base64")) ||
 			((state&specVersionV03Flag == specVersionV03Flag) && (state&(dataContentTypeFlag|dataBase64Flag) != (dataContentTypeFlag | dataBase64Flag)) && key == "data") {
+			raw := readRawValue(iterator)
 			if key == "data_base64" {
+				// As above: a null data_base64 leaves a cached data member in place.
+				if string(raw) == "null" {
+					continue
+				}
 				appendFlag(&state, dataBase64Flag)
 			}
-			cachedData = readRawValue(iterator)
+			cachedData = raw
 			continue
 		}
 
@@ -410,6 +416,9 @@ func extensionValue(key string, value jsoniter.Any) (interface{}, error) {
 
 func consumeDataAsBytes(e *Event, isBase64 bool, b []byte) error {
 	if isBase64 {
+		if string(b) == "null" {
+			return nil
+		}
 		e.DataBase64 = true
 
 		// The raw token must be a quoted JSON string, e.g. "AAAA", before we
@@ -459,22 +468,11 @@ func consumeDataAsBytes(e *Event, isBase64 bool, b []byte) error {
 
 func consumeData(e *Event, isBase64 bool, iter *jsoniter.Iterator) error {
 	if isBase64 {
-		e.DataBase64 = true
-
-		// Allocate payload byte buffer
-		base64Encoded := iter.ReadString()
-		var base64DeJSON string
-		err := json.Unmarshal([]byte(`"`+base64Encoded+`"`), &base64DeJSON)
-		if err != nil {
-			return err
+		raw := readRawValue(iter)
+		if iter.Error != nil {
+			return iter.Error
 		}
-		e.DataEncoded = make([]byte, base64.StdEncoding.DecodedLen(len(base64DeJSON)))
-		length, err := base64.StdEncoding.Decode(e.DataEncoded, []byte(base64DeJSON))
-		if err != nil {
-			return err
-		}
-		e.DataEncoded = e.DataEncoded[0:length]
-		return nil
+		return consumeDataAsBytes(e, true, raw)
 	}
 
 	mt, _ := e.Context.GetDataMediaType()
@@ -489,7 +487,7 @@ func consumeData(e *Event, isBase64 bool, iter *jsoniter.Iterator) error {
 	}
 
 	e.DataEncoded = readRawValue(iter)
-	return nil
+	return iter.Error
 }
 
 // readRawValue returns the raw bytes of the next value. jsoniter starts the
