@@ -128,7 +128,8 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 						return err
 					}
 				}
-				if dataBase64 != nil {
+				// A null data_base64 means no data: it must not replace a cached data member.
+				if dataBase64 != nil && dataBase64.ValueType() != jsoniter.NilValue {
 					stream := jsoniter.ConfigFastest.BorrowStream(nil)
 					defer jsoniter.ConfigFastest.ReturnStream(stream)
 					dataBase64.WriteTo(stream)
@@ -296,10 +297,15 @@ func readJsonFromIterator(out *Event, iterator *jsoniter.Iterator) error {
 		// (checkFlag(state, specVersionV03Flag) && !(checkFlag(state, dataContentTypeFlag) && checkFlag(state, dataBase64Flag)) && key == "data")
 		if (state&(specVersionV1Flag|dataContentTypeFlag) == specVersionV1Flag && (key == "data" || key == "data_base64")) ||
 			((state&specVersionV03Flag == specVersionV03Flag) && (state&(dataContentTypeFlag|dataBase64Flag) != (dataContentTypeFlag | dataBase64Flag)) && key == "data") {
+			raw := readRawValue(iterator)
 			if key == "data_base64" {
+				// As above: a null data_base64 leaves a cached data member in place.
+				if string(raw) == "null" {
+					continue
+				}
 				appendFlag(&state, dataBase64Flag)
 			}
-			cachedData = readRawValue(iterator)
+			cachedData = raw
 			continue
 		}
 

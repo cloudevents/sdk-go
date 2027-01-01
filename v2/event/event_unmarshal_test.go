@@ -1474,6 +1474,8 @@ func TestUnmarshalDataIndependentOfFieldOrder(t *testing.T) {
 		"base64 not a string":         {data: `"data_base64":123`, wantErr: true},
 		"base64 with invalid chars":   {data: `"data_base64":"*"`, wantErr: true},
 		"json":                        {data: `"data":{"a":1}`, want: []byte(`{"a":1}`)},
+		"json and a null base64":      {data: `"data":{"a":1},"data_base64":null`, want: []byte(`{"a":1}`)},
+		"a null base64 and json":      {data: `"data_base64":null,"data":{"a":1}`, want: []byte(`{"a":1}`)},
 		"json with a misspelled null": {data: `"data":nulx`, wantErr: true},
 		"json with an invalid number": {data: `"data":-`, wantErr: true},
 	} {
