@@ -1,3 +1,4 @@
+name: Binary math operators
 tests:
   - name: Sum
     expression: 5 + 3
@@ -60,6 +61,12 @@ tests:
   - name: Implicit casting, with boolean value
     expression: "5 + TRUE"
     result: 6
+  - name: Sum precedence over multiplication
+    expression: 3 * 5 + 1
+    result: 16
+  - name: Sum precedence over multiplication with parenthesis
+    expression: 3 * (5 + 1)
+    result: 18
   - name: Addition overflow clamps and fails
     expression: 2147483647 + 1
     result: 2147483647
