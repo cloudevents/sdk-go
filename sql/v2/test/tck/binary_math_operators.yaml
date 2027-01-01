@@ -1,13 +1,12 @@
 name: Binary math operations
 tests:
-  - name: Operator precedence without parenthesis
+  - name: Precedence of multiplication over addition
     expression: 4 * 2 + 4 / 2
     result: 10
-  - name: Operator precedence with parenthesis
+  - name: Precedence of parenthesis over multiplication
     expression: 4 * (2 + 4) / 2
     result: 12
-
-  - name: Truncated division
+  - name: Division truncated
     expression: 5 / 3
     result: 1
   - name: Division by zero returns 0 and fail
@@ -29,7 +28,6 @@ tests:
     expression: missing % 0
     result: 0
     error: missingAttribute
-
   - name: Positive plus positive number
     expression: 4 + 1
     result: 5
@@ -48,7 +46,6 @@ tests:
   - name: Negative minus positive number
     expression: -4 - 1
     result: -5
-
   - name: Implicit casting, with left value string
     expression: "'5' + 3"
     result: 8
@@ -61,3 +58,19 @@ tests:
   - name: Implicit casting, with boolean value
     expression: "5 + TRUE"
     result: 6
+  - name: Addition overflow clamps and fails
+    expression: 2147483647 + 1
+    result: 2147483647
+    error: math
+  - name: Subtraction overflow clamps and fails
+    expression: -2147483647 - 2
+    result: -2147483648
+    error: math
+  - name: Multiplication overflow clamps and fails
+    expression: 65536 * 65536
+    result: 2147483647
+    error: math
+  - name: Division overflow clamps and fails
+    expression: (-2147483647 - 1) / -1
+    result: 2147483647
+    error: math

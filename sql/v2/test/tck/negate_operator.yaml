@@ -22,3 +22,7 @@ tests:
     expression: -missing
     result: 0
     error: missingAttribute
+  - name: Minus minimum integer overflow clamps and fails
+    expression: -(-2147483647 - 1)
+    result: 2147483647
+    error: math
