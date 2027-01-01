@@ -80,7 +80,8 @@ func TestTracedClientReceive(t *testing.T) {
 					return nil, nil
 				}))
 			}()
-			time.Sleep(5 * time.Millisecond) // let the server start
+			require.Eventually(t, func() bool { return p.GetListeningPort() != -1 },
+				5*time.Second, time.Millisecond, "the server did not start")
 
 			target := fmt.Sprintf("http://localhost:%d", p.GetListeningPort())
 			sender := simpleTracingBinaryClient(t, target, New())
@@ -140,7 +141,8 @@ func TestTracedClientReceiveError(t *testing.T) {
 				return protocol.NewReceipt(false, "some error happened within the receiver")
 			}))
 		}()
-		time.Sleep(5 * time.Millisecond) // let the server start
+		require.Eventually(t, func() bool { return p.GetListeningPort() != -1 },
+			5*time.Second, time.Millisecond, "the server did not start")
 
 		target := fmt.Sprintf("http://localhost:%d", p.GetListeningPort())
 		sender := simpleTracingBinaryClient(t, target, New())

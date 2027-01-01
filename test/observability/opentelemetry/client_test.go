@@ -91,7 +91,8 @@ func TestTracedClientReceive(t *testing.T) {
 					return tc.expectedResult
 				}))
 			}()
-			time.Sleep(5 * time.Millisecond) // let the server start
+			require.Eventually(t, func() bool { return p.GetListeningPort() != -1 },
+				5*time.Second, time.Millisecond, "the server did not start")
 
 			target := fmt.Sprintf("http://localhost:%d", p.GetListeningPort())
 			sender, err := otelObs.NewClientHTTP([]cehttp.Option{cehttp.WithTarget(target)}, []client.Option{})
