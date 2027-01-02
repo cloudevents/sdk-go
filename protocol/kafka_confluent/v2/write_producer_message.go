@@ -121,6 +121,9 @@ func (b *kafkaMessageWriter) addProperty(key string, value interface{}) error {
 	if err != nil {
 		return err
 	}
+	// Replace the header if it is already there. Transformers set a value again
+	// after the message wrote its own, and Kafka allows repeated header keys.
+	b.removeProperty(key)
 	b.Headers = append(b.Headers, kafka.Header{Key: key, Value: []byte(s)})
 	return nil
 }

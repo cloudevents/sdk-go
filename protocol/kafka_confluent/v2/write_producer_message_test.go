@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudevents/sdk-go/v2/binding"
+	"github.com/cloudevents/sdk-go/v2/binding/spec"
 	. "github.com/cloudevents/sdk-go/v2/binding/test"
 	"github.com/cloudevents/sdk-go/v2/binding/transformer"
 	"github.com/cloudevents/sdk-go/v2/event"
@@ -92,4 +93,29 @@ func TestWriteProducerMessageDeleteExtension(t *testing.T) {
 
 	_, ok := headerValue(out, prefix+KafkaTopicKey)
 	require.False(t, ok, "expected the extension to be removed, headers: %v", out.Headers)
+}
+
+func TestWriteProducerMessageSetMetadata(t *testing.T) {
+	eventIn := ConvertEventExtensionsToString(t, FullEvent())
+	eventIn.SetExtension("region", "old-region")
+	set := func(v string) func(interface{}) (interface{}, error) {
+		return func(interface{}) (interface{}, error) { return v, nil }
+	}
+
+	out := &kafka.Message{TopicPartition: topicPartition}
+	err := WriteProducerMessage(ctx, MustCreateMockBinaryMessage(eventIn), out,
+		transformer.SetAttribute(spec.Type, set("updated.type")),
+		transformer.SetAttribute(spec.DataContentType, set("text/plain")),
+		transformer.SetExtension("region", set("updated-region")),
+	)
+	require.NoError(t, err)
+
+	headers := make(map[string][]string)
+	for _, h := range out.Headers {
+		headers[h.Key] = append(headers[h.Key], string(h.Value))
+	}
+	require.Equal(t, []string{"updated.type"}, headers[prefix+"type"])
+	require.Equal(t, []string{"text/plain"}, headers[contentTypeKey])
+	require.Equal(t, []string{"updated-region"}, headers[prefix+"region"])
+	require.Equal(t, []string{eventIn.ID()}, headers[prefix+"id"])
 }
