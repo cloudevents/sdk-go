@@ -124,6 +124,9 @@ func (b *pubMessageWriter) addProperty(key string, value interface{}) error {
 		return err
 	}
 
+	// Replace the property if it is already there. Transformers set a value again
+	// after the message wrote its own, and MQTT allows repeated user properties.
+	b.removeProperty(key)
 	b.Properties.User = append(b.Properties.User, paho.UserProperty{
 		Key:   key,
 		Value: s,

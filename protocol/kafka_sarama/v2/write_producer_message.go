@@ -111,7 +111,7 @@ func (b *kafkaProducerMessageWriter) SetAttribute(attribute spec.Attribute, valu
 		if err != nil {
 			return err
 		}
-		b.Headers = append(b.Headers, sarama.RecordHeader{Key: []byte(contentTypeHeader), Value: []byte(s)})
+		b.setHeader(contentTypeHeader, s)
 	} else {
 		if value == nil {
 			b.removeHeader(prefix + attribute.Name())
@@ -123,7 +123,7 @@ func (b *kafkaProducerMessageWriter) SetAttribute(attribute spec.Attribute, valu
 		if err != nil {
 			return err
 		}
-		b.Headers = append(b.Headers, sarama.RecordHeader{Key: []byte(prefix + attribute.Name()), Value: []byte(s)})
+		b.setHeader(prefix+attribute.Name(), s)
 	}
 	return nil
 }
@@ -139,8 +139,15 @@ func (b *kafkaProducerMessageWriter) SetExtension(name string, value interface{}
 	if err != nil {
 		return err
 	}
-	b.Headers = append(b.Headers, sarama.RecordHeader{Key: []byte(prefix + name), Value: []byte(s)})
+	b.setHeader(prefix+name, s)
 	return nil
+}
+
+// setHeader replaces the header if it is already there. Transformers set a value
+// again after the message wrote its own, and Kafka allows repeated header keys.
+func (b *kafkaProducerMessageWriter) setHeader(name, value string) {
+	b.removeHeader(name)
+	b.Headers = append(b.Headers, sarama.RecordHeader{Key: []byte(name), Value: []byte(value)})
 }
 
 func (b *kafkaProducerMessageWriter) removeHeader(name string) {
